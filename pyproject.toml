@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jass"
+version = "0.1.0"
+description = "Reinforcement-learning environment and utilities for the Jass card game"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [
+    { name = "Alessio", email = "alessio@example.com" }
+]
+keywords = ["jass", "reinforcement-learning", "rl", "card-game"]
+classifiers = []
+
+[project.scripts]
+jass = "jass.training.train:main"
+
+[project.urls]
+"Homepage" = "https://github.com/yourusername/jass-reinforcement-learning"
+"Source" = "https://github.com/yourusername/jass-reinforcement-learning"
+
+
+[tool.setuptools.packages.find]
+include = ["jass*"]

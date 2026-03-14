@@ -1,0 +1,49 @@
+# DQN with uniform experience replay (baseline — no PER)
+# Run: python -m jass.training.train configs/dqn_uniform.yaml
+
+training:
+  episodes: 1000000
+  opponent_pool: 20
+  opponent_update: 500
+  log_interval: 500
+  save_interval: 5000
+  checkpoint_dir: checkpoints/dqn_uniform
+  learn_every: 4
+  checkpoint: null
+  mlflow_experiment: jass-dqn-uniform
+  mlflow_run_name: null  # auto-generated from timestamp if null
+
+replay_buffer:
+  type:              uniform
+  capacity_trump_0a: 20000
+  capacity_trump_0b: 10000
+  capacity_card:     200000
+
+agent:
+  type: dqn
+  gamma: 0.99
+  eps_start: 1.0
+  eps_end: 0.05
+  eps_decay_steps_trump_0a: 20000
+  eps_decay_steps_trump_0b: 10000
+  eps_decay_steps_card: 200000
+  lr: 0.0001
+  batch_size: 256
+  target_update: 1000
+  min_buffer_size: 1000
+
+network:
+  trump_0a:
+    layers:
+      - units: 64
+        layer_norm: false
+  trump_0b:
+    layers:
+      - units: 64
+        layer_norm: false
+  card:
+    layers:
+      - units: 512
+        layer_norm: true
+      - units: 256
+        layer_norm: true
