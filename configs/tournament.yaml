@@ -1,0 +1,15 @@
+# Tournament configuration
+# Run: python -m jass.evaluation.tournament configs/tournament.yaml
+
+team0:
+  type: rule_based
+  checkpoint: checkpoints/dqn_per/YYYYMMDD-HHMMSS/dqn_ep100000.pt
+  config: null
+
+team1:
+  type: random
+
+games:    1000
+device:   cpu   # cpu | cuda | mps
+seed:     42
+save_dir: results/tournament   # null to skip saving
