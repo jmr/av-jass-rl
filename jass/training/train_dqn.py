@@ -1,5 +1,5 @@
 """
-jass/training/train_dqn.py — DQN self-play training loop.
+jass/training/train_dqn.py — DQN self-play training loop (vectorized).
 
 Called by train.py when cfg.agent.type == "dqn".
 Do not call this module directly; use:
@@ -26,9 +26,10 @@ from jass.environment.env import JassEnv, SCHIEBEN
 def train(cfg: Config):
     train_cfg = cfg.training
     agent_cfg = cfg.agent
+    num_envs = train_cfg.num_envs
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    env = JassEnv()
+    device = torch.device(cfg.training.device)
+    envs = [JassEnv() for _ in range(num_envs)]
     buffers = DQNBuffers.default(cfg.replay_buffer)
     agent = DQNAgent(
         agent_cfg=agent_cfg,
@@ -57,8 +58,10 @@ def train(cfg: Config):
     # Everytime, we sample a new opponent from the pool, meaning that we are not always playing against
     # the same opponent, stabilizing the training, preventing overfitting and playing against different
     # levels of difficulty.
+    # All envs share a single opponent_net so frozen inferences can be batched.
     opponent_pool: deque = deque(maxlen=train_cfg.opponent_pool)
     opponent_pool.append(agent.snapshot())
+    opponent_net = opponent_pool[-1]
 
     # The checkpoint directory
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -72,9 +75,23 @@ def train(cfg: Config):
     ep_team0_points: list[float] = []
     ep_wins: list[float] = []
     ep_schiebs: list[float] = []
-    ep_trumps: list[int] = []   # final trump color chosen (0–3)
+    ep_trumps: list[int] = []  # final trump color chosen (0–3)
 
     # We will always have the player 0 and 2 in the "live" role, and 1 and 3 in the "frozen opponent" role.
+
+    trump_buf_pos = [{} for _ in range(num_envs)]  # {Phase: buffer position}
+    did_schieb = [False] * num_envs
+    pending_trick = [{} for _ in range(num_envs)]  # {seat: (obs, action)}
+    waiting_next_turn = [{} for _ in range(num_envs)]  # {seat: (obs, action, reward)}
+    card_step = [0] * num_envs
+
+    # Initial reset — bring all envs to trump_0a
+    obs_list = [None] * num_envs
+    info_list = [None] * num_envs
+    for i, env in enumerate(envs):
+        obs_list[i], info_list[i] = env.reset()
+
+    completed_episodes = start_episode
 
     mlflow.set_experiment(train_cfg.mlflow_experiment)
     run_name = train_cfg.mlflow_run_name or f"dqn-{timestamp}"
@@ -83,187 +100,226 @@ def train(cfg: Config):
         mlflow.log_params(cfg.model_dump())
 
         pbar = tqdm(
-            range(start_episode, start_episode + train_cfg.episodes),
+            total=train_cfg.episodes,
+            initial=0,
             desc="Training",
             unit="ep",
             dynamic_ncols=True,
         )
 
-        for episode in pbar:
-            opponent_net = random.choice(opponent_pool)
+        while completed_episodes < start_episode + train_cfg.episodes:
+            live_by_phase: dict[Phase, list[int]] = defaultdict(list)
+            frozen_by_phase: dict[Phase, list[int]] = defaultdict(list)
+
+            for i in range(num_envs):
+                phase = info_list[i]["phase"]
+                is_live = info_list[i]["current_player"] % 2 == 0
+                if is_live:
+                    live_by_phase[phase].append(i)
+                else:
+                    frozen_by_phase[phase].append(i)
+
+            actions = [None] * num_envs
+
+            for phase, idxs in live_by_phase.items():
+                obs_b = torch.stack([obs_list[i] for i in idxs])
+                masks_b = torch.stack([info_list[i]["action_mask"] for i in idxs])
+                for idx, a in zip(
+                    idxs, agent.select_actions_batch(obs_b, phase, masks_b)
+                ):
+                    actions[idx] = a
+
+            for phase, idxs in frozen_by_phase.items():
+                obs_b = torch.stack([obs_list[i] for i in idxs])
+                masks_b = torch.stack([info_list[i]["action_mask"] for i in idxs])
+                for idx, a in zip(
+                    idxs,
+                    agent.select_actions_frozen_batch(
+                        opponent_net, obs_b, phase, masks_b
+                    ),
+                ):
+                    actions[idx] = a
 
             # ----------------------------------------------------------------
-            # Trump phase
+            # Step every env, handle transitions per env
             # ----------------------------------------------------------------
-            # Reset the environment, choose a random player, get the hand
-            obs, info = env.reset()
-            phase = info["phase"] # always "trump_0a"
-            chooser = env.trump_chooser
-            trump_buf_pos: dict[Phase, int] = {}
-            did_schieb = False
+            newly_completed = 0
 
-            # --- trump_0a ---
-            mask = info["action_mask"]
-            live_0a = chooser % 2 == 0
-            action = (
-                agent.select_action(obs, phase, mask)
-                if live_0a
-                else agent.select_action_frozen(opponent_net, obs, phase, mask)
-            )
-
-            if live_0a and action == SCHIEBEN:
-                did_schieb = True
-
-            if live_0a:
-                buf = buffers.trump_0a
-                trump_buf_pos[Phase.TRUMP_0A] = buf.position_to_write
-                # done=True: the trump head makes exactly one decision per episode.
-                # There is no future trump state to back up to, so (1-done) zeros
-                # out the Q(next_obs) term. next_obs is irrelevant; zeros suffice.
-                buf.add(obs=obs, action=action, reward=0.0,
-                        next_obs=torch.zeros_like(obs), done=True, phase=Phase.TRUMP_0A)
-
-            obs, _, terminated, _, info = env.step(action)
-            phase = info["phase"]
-
-            # --- trump_0b (only on SCHIEBEN) ---
-            if phase == Phase.TRUMP_0B:
-                partner = info["current_player"]
-                live_0b = partner % 2 == 0
-                mask = info["action_mask"]
-                action_b = (
-                    agent.select_action(obs, phase, mask)
-                    if live_0b
-                    else agent.select_action_frozen(opponent_net, obs, phase, mask)
-                )
-                if live_0b:
-                    buf = buffers.trump_0b
-                    trump_buf_pos[Phase.TRUMP_0B] = buf.position_to_write
-                    buf.add(obs=obs, action=action_b, reward=0.0,
-                            next_obs=torch.zeros_like(obs), done=True, phase=Phase.TRUMP_0B)
-
-                obs, _, terminated, _, info = env.step(action_b)
+            for i in range(num_envs):
+                obs = obs_list[i]
+                info = info_list[i]
                 phase = info["phase"]
-
-            # ----------------------------------------------------------------
-            # Card phase — two-level transition buffering
-            # ----------------------------------------------------------------
-            # Problem: three separate concerns make naive per-step storage wrong.
-            #
-            #   1. Trick reward arrives only on the 4th card's step(). Players 1–3
-            #      within a trick always see r=0, even though their cards determined
-            #      the outcome.
-            #
-            #   2. next_obs immediately after a card is the *next player's*
-            #      observation, which may be an opponent. That means Q(next_obs)
-            #      would use the opponent's hand — semantically wrong.
-            #
-            #   3. The correct next_obs for seat X is seat X's observation at the
-            #      START OF ITS NEXT TURN (in the following trick), not the
-            #      trick winner's observation right after resolution.
-            #
-            # Solution — two-level buffer:
-            #   pending_trick : {seat: (obs, action)}
-            #       Collects live-seat plays within the current trick.
-            #       At trick resolution, reward is known → move to waiting_next_turn.
-            #
-            #   waiting_next_turn : {seat: (obs, action, reward)}
-            #       Holds transitions whose reward is known but next_obs is not yet.
-            #       When it is *that seat's turn again* (next trick), obs at that
-            #       moment is the correct next_obs → store the complete transition.
-            #
-            #   Last trick: done=True, so next_obs is multiplied by zero in the
-            #       Bellman target and is irrelevant. Flush immediately with zeros.
-
-            pending_trick:     dict[int, tuple] = {}  # {seat: (obs, action)}
-            waiting_next_turn: dict[int, tuple] = {}  # {seat: (obs, action, reward)}
-            card_step = 0
-
-            while not terminated:
                 current = info["current_player"]
-                mask    = info["action_mask"]
-                card_obs = obs
-                live_c  = current % 2 == 0
+                is_live = current % 2 == 0
+                action = actions[i]
 
-                # If this seat has a completed transition waiting for next_obs,
-                # the current obs IS that next_obs — store it now.
-                if current in waiting_next_turn:
-                    s, a, r = waiting_next_turn.pop(current)
-                    buffers.card.add(obs=s, action=a, reward=r,
-                                     next_obs=card_obs, done=False, phase=Phase.CARD)
+                # ----------------------------------------------------------------
+                # Trump phase
+                # ----------------------------------------------------------------
+                # Reset the environment, choose a random player, get the hand
+                if phase == Phase.TRUMP_0A and is_live:
+                    if action == SCHIEBEN:
+                        did_schieb[i] = True
 
-                action = (
-                    agent.select_action(card_obs, Phase.CARD, mask)
-                    if live_c
-                    else agent.select_action_frozen(opponent_net, card_obs, Phase.CARD, mask)
-                )
+                    buf = (
+                        buffers.trump
+                    )  # merged trump buffer (0a + 0b share one buffer)
+                    trump_buf_pos[i][Phase.TRUMP_0A] = buf.position_to_write
+                    # done=True: the trump head makes exactly one decision per episode.
+                    # There is no future trump state to back up to, so (1-done) zeros
+                    # out the Q(next_obs) term. next_obs is irrelevant; zeros suffice.
+                    buf.add(
+                        obs=obs,
+                        action=action,
+                        reward=0.0,
+                        next_obs=torch.zeros_like(obs),
+                        done=True,
+                        phase=Phase.TRUMP_0A,
+                    )
 
-                obs, reward, terminated, _, info = env.step(action)
-                card_step += 1
+                # --- trump_0b (only on SCHIEBEN) ---
+                elif phase == Phase.TRUMP_0B and is_live:
+                    buf = buffers.trump
+                    trump_buf_pos[i][Phase.TRUMP_0B] = buf.position_to_write
+                    buf.add(
+                        obs=obs,
+                        action=action,
+                        reward=0.0,
+                        next_obs=torch.zeros_like(obs),
+                        done=True,
+                        phase=Phase.TRUMP_0B,
+                    )
 
-                if live_c:
-                    pending_trick[current] = (card_obs, action)
+                # ----------------------------------------------------------------
+                # Card phase — two-level transition buffering
+                # ----------------------------------------------------------------
+                #
+                # Two-level buffer:
+                #   pending_trick : {seat: (obs, action)}
+                #       Collects live-seat plays within the current trick.
+                #       At trick resolution, reward is known → move to waiting_next_turn.
+                #
+                #   waiting_next_turn : {seat: (obs, action, reward)}
+                #       Holds transitions whose reward is known but next_obs is not yet.
+                #       When it is *that seat's turn again* (next trick), obs at that
+                #       moment is the correct next_obs → store the complete transition.
+                #
+                #   Last trick: done=True, so next_obs is multiplied by zero in the
+                #       Bellman target and is irrelevant. Flush immediately with zeros.
+                elif phase == Phase.CARD:
+                    # If this seat has a completed transition waiting for next_obs,
+                    # the current obs IS that next_obs — store it now.
+                    if current in waiting_next_turn[i]:
+                        s, a, r = waiting_next_turn[i].pop(current)
+                        buffers.card.add(
+                            obs=s,
+                            action=a,
+                            reward=r,
+                            next_obs=obs,
+                            done=False,
+                            phase=Phase.CARD,
+                        )
 
-                # Trick resolved every 4 steps.
-                if card_step % 4 == 0 or terminated:
-                    for seat, (s, a) in pending_trick.items():
-                        if terminated:
-                            # Last trick: done=True zeroes the future term, so
-                            # next_obs does not affect the Bellman target.
-                            buffers.card.add(obs=s, action=a, reward=reward,
-                                             next_obs=torch.zeros_like(s),
-                                             done=True, phase=Phase.CARD)
-                        else:
-                            # Park until we see this seat again in the next trick.
-                            waiting_next_turn[seat] = (s, a, reward)
-                    pending_trick.clear()
+                obs, reward, terminated, _, info = envs[i].step(action)
 
-            # ----------------------------------------------------------------
-            # Episode done
-            # ----------------------------------------------------------------
-            scores = env.engine.team_scores
-            score_diff = scores[0] - scores[1]
+                if phase == Phase.CARD:
+                    card_step[i] += 1
 
-            r_final = 0.5 if score_diff > 0 else -0.5
-            for trump_phase, pos in trump_buf_pos.items():
-                agent.assign_trump_reward(trump_phase, pos, r_final)
+                    if is_live:
+                        pending_trick[i][current] = (obs_list[i], action)
 
-            # Accumulate episode stats
-            ep_score_diffs.append(float(score_diff))
-            ep_team0_points.append(float(scores[0]))
-            ep_wins.append(1.0 if score_diff > 0 else 0.0)
-            ep_schiebs.append(1.0 if did_schieb else 0.0)
-            ep_trumps.append(int(env.engine.trump))
+                    # Trick resolved every 4 steps.
+                    if card_step[i] % 4 == 0 or terminated:
+                        for seat, (s, a) in pending_trick[i].items():
+                            if terminated:
+                                # Last trick: done=True zeroes the future term, so
+                                # next_obs does not affect the Bellman target.
+                                buffers.card.add(
+                                    obs=s,
+                                    action=a,
+                                    reward=reward,
+                                    next_obs=torch.zeros_like(s),
+                                    done=True,
+                                    phase=Phase.CARD,
+                                )
+                            else:
+                                # Park until we see this seat again in the next trick.
+                                waiting_next_turn[i][seat] = (s, a, reward)
+                        pending_trick[i].clear()
+
+                if terminated:
+                    scores = envs[i].engine.team_scores
+                    score_diff = scores[0] - scores[1]
+
+                    r_final = 0.5 if score_diff > 0 else -0.5
+                    for trump_phase, pos in trump_buf_pos[i].items():
+                        agent.assign_trump_reward(trump_phase, pos, r_final)
+
+                    # Accumulate episode stats
+                    ep_score_diffs.append(float(score_diff))
+                    ep_team0_points.append(float(scores[0]))
+                    ep_wins.append(1.0 if score_diff > 0 else 0.0)
+                    ep_schiebs.append(1.0 if did_schieb[i] else 0.0)
+                    ep_trumps.append(int(envs[i].engine.trump))
+
+                    # Reset per-env state
+                    trump_buf_pos[i] = {}
+                    did_schieb[i] = False
+                    card_step[i] = 0
+                    pending_trick[i] = {}
+                    waiting_next_turn[i] = {}
+
+                    obs, info = envs[i].reset()
+                    completed_episodes += 1
+                    newly_completed += 1
+
+                obs_list[i] = obs
+                info_list[i] = info
+
+            if newly_completed == 0:
+                continue
 
             # ---- Learning steps ----
-            for _ in range(train_cfg.learn_every):
-                for ph in Phase:
+            # Iterate over unique buffer phases only: TRUMP_0A covers both trump phase.
+            # CARD covers card play.
+            for _ in range(train_cfg.learn_per_episode * newly_completed):
+                for ph in (Phase.TRUMP_0A, Phase.CARD):
                     loss = agent.learn(ph)
                     if loss is not None:
                         losses[ph].append(loss)
 
             # ---- Opponent pool update ----
-            if (episode + 1) % train_cfg.opponent_update == 0:
-                opponent_pool.append(agent.snapshot())
+            prev = completed_episodes - newly_completed
+            # As we finish multiple episodes at once,
+            # we may have cross opponent_update boundaries — add a snapshot for each one we cross.
+            for ep in range(prev + 1, completed_episodes + 1):
+                if ep % train_cfg.opponent_update == 0:
+                    opponent_pool.append(agent.snapshot())
+                    opponent_net = random.choice(opponent_pool)
 
-            # ---- tqdm postfix (every episode, cheap fields) ----
+            pbar.update(newly_completed)
             pbar.set_postfix(
-                {
-                    ph:f"{sum(v)/len(v):.4f}" for ph, v in sorted(losses.items()) if v
-                },
+                {ph: f"{sum(v) / len(v):.4f}" for ph, v in sorted(losses.items()) if v},
                 refresh=False,
             )
 
             # ---- MLflow logging ----
-            if (episode + 1) % train_cfg.log_interval == 0:
-                step = episode + 1
+            # Same logic as before, as we may have completed multiple episodes at once,
+            # we check if we crossed the log_interval boundary to log metrics.
+            need_to_log = (completed_episodes // train_cfg.log_interval) > (
+                (completed_episodes - newly_completed) // train_cfg.log_interval
+            )
+            if need_to_log:
+                step = completed_episodes
                 metrics: dict[str, float] = {}
 
                 # Game outcome stats
-                metrics["win_rate"]         = sum(ep_wins) / len(ep_wins)
-                metrics["avg_score_diff"]   = sum(ep_score_diffs) / len(ep_score_diffs)
-                metrics["avg_team0_points"] = sum(ep_team0_points) / len(ep_team0_points)
-                metrics["schieben_rate"]    = sum(ep_schiebs) / len(ep_schiebs)
+                metrics["win_rate"] = sum(ep_wins) / len(ep_wins)
+                metrics["avg_score_diff"] = sum(ep_score_diffs) / len(ep_score_diffs)
+                metrics["avg_team0_points"] = sum(ep_team0_points) / len(
+                    ep_team0_points
+                )
+                metrics["schieben_rate"] = sum(ep_schiebs) / len(ep_schiebs)
 
                 # Trump distribution (fraction each suit was chosen)
                 n_ep = len(ep_trumps)
@@ -275,12 +331,9 @@ def train(cfg: Config):
                     if v:
                         metrics[f"loss/{ph}"] = sum(v) / len(v)
 
-                # Epsilon per phase
-                for ph in Phase:
+                # Epsilon and buffer fill — use unique phases (trump_0b shares trump_0a's buffer)
+                for ph in (Phase.TRUMP_0A, Phase.CARD):
                     metrics[f"epsilon/{ph}"] = agent.epsilon(ph)
-
-                # Buffer fill
-                for ph in Phase:
                     metrics[f"buffer_size/{ph}"] = len(buffers.buffer_for(ph))
 
                 mlflow.log_metrics(metrics, step=step)
@@ -294,20 +347,27 @@ def train(cfg: Config):
                 losses.clear()
 
             # ---- Checkpoint ----
-            if (episode + 1) % train_cfg.save_interval == 0:
-                path = ckpt_dir / f"dqn_ep{episode+1}.pt"
+            # Same logic as before, as we may have completed multiple episodes at once,
+            # we check if we crossed the save_interval boundary to save checkpoints.
+            need_to_save = (completed_episodes // train_cfg.save_interval) > (
+                (completed_episodes - newly_completed) // train_cfg.save_interval
+            )
+            if need_to_save:
+                path = ckpt_dir / f"dqn_ep{completed_episodes}.pt"
                 torch.save(
                     {
-                        "live_net":   agent.live_net.state_dict(),
+                        "live_net": agent.live_net.state_dict(),
                         "target_net": agent.target_net.state_dict(),
-                        "optimizer":  agent.optimizer.state_dict(),
+                        "optimizer": agent.optimizer.state_dict(),
                         "steps_done": agent._steps_done,
                         "grad_steps": agent._grad_steps,
-                        "episode":    episode + 1,
-                        "config":     cfg.model_dump(),
+                        "episode": completed_episodes,
+                        "config": cfg.model_dump(),
                     },
                     path,
                 )
                 tqdm.write(f"  → checkpoint saved: {path}")
+
+        pbar.close()
 
     tqdm.write("Training complete.")

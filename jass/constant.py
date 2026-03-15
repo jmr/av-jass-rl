@@ -1,6 +1,7 @@
 from enum import StrEnum, IntEnum
 from dataclasses import dataclass
 
+
 class Color(IntEnum):
     SPADE = 0
     HEART = 1
@@ -19,10 +20,11 @@ class Height(IntEnum):
     SEVEN = 7
     SIX = 8
 
+
 class Phase(StrEnum):
     TRUMP_0A = "trump_0a"
     TRUMP_0B = "trump_0b"
-    CARD     = "card"
+    CARD = "card"
 
 
 SUIT_SYMBOLS = {0: "♠", 1: "♥", 2: "♣", 3: "♦"}
@@ -53,5 +55,3 @@ class Card:
 # Order: ACE, KING, QUEEN, JACK, TEN, NINE, EIGHT, SEVEN, SIX
 SCORING_NORMAL = [11, 4, 3, 2, 10, 0, 0, 0, 0]
 SCORING_TRUMP = [11, 4, 3, 20, 10, 14, 0, 0, 0]  # Jack=20, Nine=14
-
-

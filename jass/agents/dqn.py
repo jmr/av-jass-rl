@@ -30,16 +30,27 @@ from jass.constant import Phase
 from jass.networks.q_network import QNetwork
 from jass.buffers import DQNBuffers
 
+# Canonical phase keys for step counters and epsilon.
+# Both trump phases share "trump" — they use the same head, same buffer,
+# and their exploration should decay at the same rate.
+TRUMP_PHASE_KEY = "trump"
+CARD_PHASE_KEY = "card"
+_PHASE_KEY = {
+    Phase.TRUMP_0A: TRUMP_PHASE_KEY,
+    Phase.TRUMP_0B: TRUMP_PHASE_KEY,
+    Phase.CARD: CARD_PHASE_KEY,
+}
+
 
 class DQNAgent:
     """
-    Double-DQN agent for the three-headed Jass Q-network.
+    Double-DQN agent for the two-headed Jass Q-network.
 
     Args:
         agent_cfg   : DQNAgentConfig with all DQN hyperparameters.
         network_cfg : QNetworkConfig defining the MLP architecture.
         buffers     : DQNBuffers
-        device      : torch device. Defaults to CUDA if available.
+        device      : torch device.
     """
 
     def __init__(
@@ -49,80 +60,65 @@ class DQNAgent:
         buffers: DQNBuffers,
         device: torch.device,
     ):
-        self.cfg  = agent_cfg
+        self.cfg = agent_cfg
         self.buffers = buffers
-
         self.device = device
 
         self.live_net = QNetwork(network_cfg).to(self.device)
         self.target_net = copy.deepcopy(self.live_net)
         self.target_net.eval()  # target never accumulates gradients
 
-        self.optimizer = torch.optim.Adam(
-            self.live_net.parameters(), lr=agent_cfg.lr
-        )
+        self.optimizer = torch.optim.Adam(self.live_net.parameters(), lr=agent_cfg.lr)
 
-        # Per-phase step counters — each phase decays epsilon independently.
-        # Card generates ~18 actions/episode vs ~1 for trump phases, so a shared
-        # counter would let card burn through the trump exploration budget.
-        self._steps_done: dict[Phase, int] = {
-            Phase.TRUMP_0A: 0,
-            Phase.TRUMP_0B: 0,
-            Phase.CARD:     0,
+        # Step counters for epsilon decay, keyed by canonical phase ("trump" / "card").
+        # Card generates ~18 actions/episode vs ~1 for trump, so they decay independently.
+        self._steps_done: dict[str, int] = {TRUMP_PHASE_KEY: 0, CARD_PHASE_KEY: 0}
+        self.all_decay_steps = {
+            TRUMP_PHASE_KEY: self.cfg.eps_decay_steps_trump,
+            CARD_PHASE_KEY: self.cfg.eps_decay_steps_card,
         }
         self._grad_steps = 0  # total gradient steps (for target network update)
 
     def epsilon(self, phase: Phase) -> float:
         """Current ε for `phase`, linearly annealed from eps_start to eps_end."""
-        decay_steps = {
-            Phase.TRUMP_0A: self.cfg.eps_decay_steps_trump_0a,
-            Phase.TRUMP_0B: self.cfg.eps_decay_steps_trump_0b,
-            Phase.CARD:     self.cfg.eps_decay_steps_card,
-        }[phase]
-        fraction = min(1.0, self._steps_done[phase] / decay_steps)
+        key = _PHASE_KEY[phase]
+        decay_steps = self.all_decay_steps[key]
+        fraction = min(1.0, self._steps_done[key] / decay_steps)
         return self.cfg.eps_start + fraction * (self.cfg.eps_end - self.cfg.eps_start)
 
-    def select_action(
+    def select_actions_batch(
         self,
-        obs: torch.Tensor,
+        obs: torch.Tensor,  # (B, obs_dim)
         phase: Phase,
-        action_mask: torch.Tensor,
-        greedy: bool = False,
-    ) -> int:
-        """
-        ε-greedy action selection restricted to valid actions.
+        masks: torch.Tensor,  # (B, num_actions)
+    ) -> list[int]:
+        """Batched ε-greedy for B live-player observations. Increments step counter by B."""
+        B = obs.shape[0]
+        self._steps_done[_PHASE_KEY[phase]] += B
+        eps = self.epsilon(phase)
+        with torch.no_grad():
+            q = self.live_net(obs.to(self.device), phase).clone()
+        q[~masks.to(self.device).bool()] = -float("inf")
+        greedy = q.argmax(dim=1).tolist()
+        return [
+            random.choice(masks[b].nonzero(as_tuple=True)[0].tolist())
+            if random.random() < eps
+            else greedy[b]
+            for b in range(B)
+        ]
 
-        Args:
-            obs         : 1-D observation tensor.
-            phase       : "trump_0a" | "trump_0b" | "card"
-            action_mask : Binary tensor (1 = valid, 0 = invalid).
-            greedy      : Skip ε-exploration (use for frozen opponent nets).
-
-        Returns:
-            Integer action index.
-        """
-        self._steps_done[phase] += 1
-
-        valid = action_mask.nonzero(as_tuple=True)[0].tolist()
-        assert valid, "Action mask has no valid actions!"
-
-        if not greedy and random.random() < self.epsilon(phase):
-            return random.choice(valid)
-
-        return self.select_action_frozen(self.live_net, obs, phase, action_mask)
-
-    def select_action_frozen(
+    def select_actions_frozen_batch(
         self,
         net: QNetwork,
-        obs: torch.Tensor,
+        obs: torch.Tensor,  # (B, obs_dim)
         phase: Phase,
-        action_mask: torch.Tensor,
-    ) -> int:
-        """Greedy action using a frozen opponent network (no ε, no step counter)."""
+        masks: torch.Tensor,  # (B, num_actions)
+    ) -> list[int]:
+        """Batched greedy for B frozen-opponent observations (no ε, no step counter)."""
         with torch.no_grad():
-            q = net(obs.to(self.device).unsqueeze(0), phase).squeeze(0)
-        q[~action_mask.to(self.device).bool()] = -float("inf")
-        return int(q.argmax().item())
+            q = net(obs.to(self.device), phase).clone()
+        q[~masks.to(self.device).bool()] = -float("inf")
+        return q.argmax(dim=1).tolist()
 
     # ------------------------------------------------------------------
     # Learning step
@@ -167,9 +163,9 @@ class DQNAgent:
         weights = weights.to(self.device)
 
         # Current Q-values for the taken actions
-        q_values = self.live_net(obs_b, phase).gather(
-            1, actions.unsqueeze(1)
-        ).squeeze(1)
+        q_values = (
+            self.live_net(obs_b, phase).gather(1, actions.unsqueeze(1)).squeeze(1)
+        )
 
         # Double DQN targets
         with torch.no_grad():
@@ -183,7 +179,9 @@ class DQNAgent:
 
         self.optimizer.zero_grad()
         loss.backward()
-        nn.utils.clip_grad_norm_(self.live_net.parameters(), max_norm=self.cfg.gradient_clip)
+        nn.utils.clip_grad_norm_(
+            self.live_net.parameters(), max_norm=self.cfg.gradient_clip
+        )
         self.optimizer.step()
 
         # Update priorities
