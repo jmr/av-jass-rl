@@ -331,11 +331,6 @@ def train(cfg: Config):
                     if v:
                         metrics[f"loss/{ph}"] = sum(v) / len(v)
 
-                # Epsilon and buffer fill — use unique phases (trump_0b shares trump_0a's buffer)
-                for ph in (Phase.TRUMP_0A, Phase.CARD):
-                    metrics[f"epsilon/{ph}"] = agent.epsilon(ph)
-                    metrics[f"buffer_size/{ph}"] = len(buffers.buffer_for(ph))
-
                 mlflow.log_metrics(metrics, step=step)
 
                 # Reset accumulators

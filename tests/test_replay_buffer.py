@@ -55,15 +55,16 @@ from jass.constant import Phase
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def make_transition(reward: float = 0.0, phase: Phase = Phase.CARD) -> Transition:
     """Create a minimal dummy transition."""
     return Transition(
-        obs      = torch.zeros(4),
-        action   = 0,
-        reward   = reward,
-        next_obs = torch.zeros(4),
-        done     = False,
-        phase    = phase,
+        obs=torch.zeros(4),
+        action=0,
+        reward=reward,
+        next_obs=torch.zeros(4),
+        done=False,
+        phase=phase,
     )
 
 
@@ -82,6 +83,7 @@ def add_to_uniform(buf: UniformBuffer, n: int, phase: Phase = Phase.CARD):
 # ---------------------------------------------------------------------------
 # SumTree
 # ---------------------------------------------------------------------------
+
 
 class TestSumTree:
     def test_total_starts_at_zero(self):
@@ -116,20 +118,23 @@ class TestSumTree:
         tree = SumTree(capacity=capacity)
         # Fill with priority 1.0 each
         for _ in range(capacity):
-            t = make_transition(); t.priority = 1.0
+            t = make_transition()
+            t.priority = 1.0
             tree.add(t)
         assert abs(tree.total - 4.0) < 1e-5
 
         # Overwrite with priority 5.0 each — total should become 4 * 5.0
         for _ in range(capacity):
-            t = make_transition(); t.priority = 5.0
+            t = make_transition()
+            t.priority = 5.0
             tree.add(t)
         assert abs(tree.total - 20.0) < 1e-5
 
     def test_sample_one_returns_valid_position(self):
         tree = SumTree(capacity=8)
         for _ in range(8):
-            t = make_transition(); t.priority = 1.0
+            t = make_transition()
+            t.priority = 1.0
             tree.add(t)
         for _ in range(20):
             v = random.uniform(0, tree.total)
@@ -147,22 +152,25 @@ class TestSumTree:
 
         # 7 transitions with priority 1, 1 with priority 100
         for i in range(capacity):
-            t = make_transition(); t.priority = 100.0 if i == 0 else 1.0
+            t = make_transition()
+            t.priority = 100.0 if i == 0 else 1.0
             tree.add(t)
 
         # Sample many times and count hits on position 0
         N = 10_000
         hits = sum(
-            1 for _ in range(N)
+            1
+            for _ in range(N)
             if tree.sample_one(random.uniform(0, tree.total))[0] == 0
         )
-        expected_fraction = 100.0 / tree.total   # ≈ 100/107 ≈ 0.935
+        expected_fraction = 100.0 / tree.total  # ≈ 100/107 ≈ 0.935
         assert abs(hits / N - expected_fraction) < 0.02
 
     def test_update_propagates_to_root(self):
         tree = SumTree(capacity=4)
         for _ in range(4):
-            t = make_transition(); t.priority = 1.0
+            t = make_transition()
+            t.priority = 1.0
             tree.add(t)
         old_total = tree.total  # 4.0
 
@@ -181,18 +189,25 @@ class TestSumTree:
 # PERBuffer
 # ---------------------------------------------------------------------------
 
+
 class TestPERBuffer:
     def test_empty_length(self):
-        buf = PERBuffer(capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6)
+        buf = PERBuffer(
+            capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6
+        )
         assert len(buf) == 0
 
     def test_length_increases_with_adds(self):
-        buf = PERBuffer(capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6)
+        buf = PERBuffer(
+            capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6
+        )
         add_to_per(buf, 10)
         assert len(buf) == 10
 
     def test_length_capped_at_capacity(self):
-        buf = PERBuffer(capacity=10, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6)
+        buf = PERBuffer(
+            capacity=10, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6
+        )
         add_to_per(buf, 50)
         assert len(buf) == 10
 
@@ -202,7 +217,9 @@ class TestPERBuffer:
         be sampled at least once before their real TD-error is known.
         max_priority is updated in O(1) by update_priority().
         """
-        buf = PERBuffer(capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6)
+        buf = PERBuffer(
+            capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6
+        )
         buf.add(torch.zeros(4), 0, 0.0, torch.zeros(4), False, Phase.CARD)
         assert buf.max_priority == pytest.approx(1.0)
 
@@ -217,13 +234,17 @@ class TestPERBuffer:
         assert new_leaf_priority == pytest.approx(expected_max, rel=1e-4)
 
     def test_cannot_sample_more_than_stored(self):
-        buf = PERBuffer(capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6)
+        buf = PERBuffer(
+            capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6
+        )
         add_to_per(buf, 5)
         with pytest.raises(AssertionError):
             buf.sample(10)
 
     def test_sample_returns_correct_batch_size(self):
-        buf = PERBuffer(capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6)
+        buf = PERBuffer(
+            capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6
+        )
         add_to_per(buf, 50)
         transitions, indices, weights = buf.sample(16)
         assert len(transitions) == 16
@@ -232,7 +253,9 @@ class TestPERBuffer:
 
     def test_is_weights_in_valid_range(self):
         """IS weights must be in (0, 1] — they are normalised by the max weight."""
-        buf = PERBuffer(capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6)
+        buf = PERBuffer(
+            capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6
+        )
         add_to_per(buf, 50)
         _, _, weights = buf.sample(32)
         assert (weights > 0).all()
@@ -240,7 +263,9 @@ class TestPERBuffer:
 
     def test_max_weight_is_one(self):
         """After normalisation the maximum IS weight must be exactly 1.0."""
-        buf = PERBuffer(capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6)
+        buf = PERBuffer(
+            capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6
+        )
         add_to_per(buf, 50)
         _, _, weights = buf.sample(32)
         assert abs(weights.max().item() - 1.0) < 1e-5
@@ -250,7 +275,9 @@ class TestPERBuffer:
         A transition with priority 100× higher than the others must be sampled
         roughly 100× more often (within statistical tolerance).
         """
-        buf = PERBuffer(capacity=100, alpha=1.0, beta_start=0.4, beta_steps=100_000, eps=0.0)
+        buf = PERBuffer(
+            capacity=100, alpha=1.0, beta_start=0.4, beta_steps=100_000, eps=0.0
+        )
         # Add 99 transitions with priority ~1 (td_error=1)
         add_to_per(buf, 99)
         for i in range(99):
@@ -274,7 +301,9 @@ class TestPERBuffer:
 
     def test_update_priority_changes_sampling_frequency(self):
         """After update_priority, a formerly-high-priority transition should be sampled less."""
-        buf = PERBuffer(capacity=10, alpha=1.0, beta_start=0.4, beta_steps=100_000, eps=0.0)
+        buf = PERBuffer(
+            capacity=10, alpha=1.0, beta_start=0.4, beta_steps=100_000, eps=0.0
+        )
         add_to_per(buf, 10)
 
         # Give transition 0 a very high priority
@@ -296,7 +325,9 @@ class TestPERBuffer:
         )
 
     def test_update_reward_overwrites_stored_reward(self):
-        buf = PERBuffer(capacity=10, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6)
+        buf = PERBuffer(
+            capacity=10, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6
+        )
         buf.add(torch.zeros(4), 0, 0.0, torch.zeros(4), False, Phase.TRUMP_0A)
         buf.update_reward(0, reward=0.5)
         # Sample until we get position 0, then check its reward
@@ -312,7 +343,9 @@ class TestPERBuffer:
         Simulates the trump replay pattern: store with reward=0, then update
         to r_final at episode end before sampling.
         """
-        buf = PERBuffer(capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6)
+        buf = PERBuffer(
+            capacity=100, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6
+        )
         # Trump transition stored immediately with reward=0
         buf.add(torch.zeros(36), 2, 0.0, torch.zeros(36), False, Phase.TRUMP_0A)
         trump_pos = buf._tree._write - 1  # position just written
@@ -332,13 +365,15 @@ class TestPERBuffer:
 
     def test_beta_anneals_toward_one(self):
         """Beta must start at beta_start and increase monotonically toward 1.0."""
-        buf = PERBuffer(capacity=100, alpha=0.6, beta_start=0.4, beta_steps=10, eps=1e-6)
+        buf = PERBuffer(
+            capacity=100, alpha=0.6, beta_start=0.4, beta_steps=10, eps=1e-6
+        )
         add_to_per(buf, 10)
 
         betas = []
-        for _ in range(15):   # more steps than beta_steps to verify it caps at 1.0
+        for _ in range(15):  # more steps than beta_steps to verify it caps at 1.0
             betas.append(buf.beta)
-            buf.sample(5)     # each call to sample() increments _n_sampled
+            buf.sample(5)  # each call to sample() increments _n_sampled
 
         assert betas[0] == pytest.approx(0.4, abs=0.05)
         assert all(betas[i] <= betas[i + 1] for i in range(len(betas) - 1))
@@ -346,10 +381,14 @@ class TestPERBuffer:
 
     def test_transition_fields_preserved(self):
         """Sampled transitions must preserve all stored field values."""
-        buf = PERBuffer(capacity=10, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6)
-        obs      = torch.tensor([1.0, 2.0, 3.0])
+        buf = PERBuffer(
+            capacity=10, alpha=0.6, beta_start=0.4, beta_steps=100_000, eps=1e-6
+        )
+        obs = torch.tensor([1.0, 2.0, 3.0])
         next_obs = torch.tensor([4.0, 5.0, 6.0])
-        buf.add(obs, action=7, reward=0.42, next_obs=next_obs, done=True, phase=Phase.CARD)
+        buf.add(
+            obs, action=7, reward=0.42, next_obs=next_obs, done=True, phase=Phase.CARD
+        )
 
         for _ in range(50):
             transitions, indices, _ = buf.sample(1)
@@ -368,6 +407,7 @@ class TestPERBuffer:
 # ---------------------------------------------------------------------------
 # UniformBuffer
 # ---------------------------------------------------------------------------
+
 
 class TestUniformBuffer:
     def test_empty_length(self):
@@ -458,9 +498,16 @@ class TestUniformBuffer:
 
     def test_transition_fields_preserved(self):
         buf = UniformBuffer(capacity=10)
-        obs      = torch.tensor([1.0, 2.0])
+        obs = torch.tensor([1.0, 2.0])
         next_obs = torch.tensor([3.0, 4.0])
-        buf.add(obs, action=3, reward=0.7, next_obs=next_obs, done=True, phase=Phase.TRUMP_0B)
+        buf.add(
+            obs,
+            action=3,
+            reward=0.7,
+            next_obs=next_obs,
+            done=True,
+            phase=Phase.TRUMP_0B,
+        )
         t = buf._buffer[0]
         assert torch.equal(t.obs, obs)
         assert t.action == 3
@@ -474,78 +521,72 @@ class TestUniformBuffer:
 # DQNBuffers — PER variant
 # ---------------------------------------------------------------------------
 
+
 class TestDQNBuffers:
-    def test_default_no_config_produces_per_buffers(self):
+    def test_default_per_config_produces_per_buffers(self):
         """DQNBuffers.default() with PERBufferConfig must produce PERBuffers."""
         buffers = DQNBuffers.default(PERBufferConfig())
-        assert isinstance(buffers.trump_0a, PERBuffer)
-        assert isinstance(buffers.trump_0b, PERBuffer)
-        assert isinstance(buffers.card,     PERBuffer)
-
-    def test_default_per_config_produces_per_buffers(self):
-        buffers = DQNBuffers.default(PERBufferConfig())
-        assert isinstance(buffers.trump_0a, PERBuffer)
-        assert isinstance(buffers.card,     PERBuffer)
+        assert isinstance(buffers.trump, PERBuffer)
+        assert isinstance(buffers.card, PERBuffer)
 
     def test_per_capacities(self):
-        cfg     = PERBufferConfig(capacity_trump_0a=20_000, capacity_trump_0b=10_000, capacity_card=200_000)
+        cfg = PERBufferConfig(capacity_trump=30_000, capacity_card=200_000)
         buffers = DQNBuffers.default(cfg)
-        assert buffers.trump_0a.capacity == 20_000
-        assert buffers.trump_0b.capacity == 10_000
-        assert buffers.card.capacity     == 200_000
+        assert buffers.trump.capacity == 30_000
+        assert buffers.card.capacity == 200_000
 
     def test_per_hyperparams_forwarded(self):
         """alpha, beta_start, eps from the config must be set on each buffer."""
-        cfg     = PERBufferConfig(alpha=0.7, beta_start=0.5, eps=1e-4)
+        cfg = PERBufferConfig(alpha=0.7, beta_start=0.5, eps=1e-4)
         buffers = DQNBuffers.default(cfg)
-        for buf in (buffers.trump_0a, buffers.trump_0b, buffers.card):
-            assert buf.alpha      == pytest.approx(0.7)
+        for buf in (buffers.trump, buffers.card):
+            assert buf.alpha == pytest.approx(0.7)
             assert buf.beta_start == pytest.approx(0.5)
-            assert buf.eps        == pytest.approx(1e-4)
+            assert buf.eps == pytest.approx(1e-4)
 
     def test_buffer_for_routing(self):
+        """Both trump phases must route to the same shared trump buffer."""
         buffers = DQNBuffers.default(PERBufferConfig())
-        assert buffers.buffer_for(Phase.TRUMP_0A) is buffers.trump_0a
-        assert buffers.buffer_for(Phase.TRUMP_0B) is buffers.trump_0b
-        assert buffers.buffer_for(Phase.CARD)  is buffers.card
+        assert buffers.buffer_for(Phase.TRUMP_0A) is buffers.trump
+        assert buffers.buffer_for(Phase.TRUMP_0B) is buffers.trump  # shared
+        assert buffers.buffer_for(Phase.CARD) is buffers.card
 
     def test_buffer_for_unknown_phase_raises(self):
         buffers = DQNBuffers.default(PERBufferConfig())
         with pytest.raises(ValueError):
             buffers.buffer_for("unknown")
 
-    def test_buffers_are_independent(self):
-        """Adding to one buffer must not affect the others."""
+    def test_trump_and_card_are_independent(self):
+        """Adding to card must not affect the trump buffer."""
         buffers = DQNBuffers.default(PERBufferConfig())
         add_to_per(buffers.card, 10)
-        assert len(buffers.card)     == 10
-        assert len(buffers.trump_0a) == 0
-        assert len(buffers.trump_0b) == 0
+        assert len(buffers.card) == 10
+        assert len(buffers.trump) == 0
 
 
 # ---------------------------------------------------------------------------
 # DQNBuffers — Uniform variant
 # ---------------------------------------------------------------------------
 
+
 class TestDQNBuffersUniform:
     def test_uniform_config_produces_uniform_buffers(self):
         buffers = DQNBuffers.default(UniformBufferConfig())
-        assert isinstance(buffers.trump_0a, UniformBuffer)
-        assert isinstance(buffers.trump_0b, UniformBuffer)
-        assert isinstance(buffers.card,     UniformBuffer)
+        assert isinstance(buffers.trump, UniformBuffer)
+        assert isinstance(buffers.card, UniformBuffer)
 
     def test_uniform_capacities(self):
-        cfg     = UniformBufferConfig(capacity_trump_0a=5_000, capacity_trump_0b=2_500, capacity_card=50_000)
+        cfg = UniformBufferConfig(capacity_trump=5_000, capacity_card=50_000)
         buffers = DQNBuffers.default(cfg)
-        assert buffers.trump_0a.capacity == 5_000
-        assert buffers.trump_0b.capacity == 2_500
-        assert buffers.card.capacity     == 50_000
+        assert buffers.trump.capacity == 5_000
+        assert buffers.card.capacity == 50_000
 
     def test_buffer_for_routing(self):
+        """Both trump phases must route to the same shared trump buffer."""
         buffers = DQNBuffers.default(UniformBufferConfig())
-        assert buffers.buffer_for(Phase.TRUMP_0A) is buffers.trump_0a
-        assert buffers.buffer_for(Phase.TRUMP_0B) is buffers.trump_0b
-        assert buffers.buffer_for(Phase.CARD)  is buffers.card
+        assert buffers.buffer_for(Phase.TRUMP_0A) is buffers.trump
+        assert buffers.buffer_for(Phase.TRUMP_0B) is buffers.trump  # shared
+        assert buffers.buffer_for(Phase.CARD) is buffers.card
 
     def test_uniform_weights_are_ones(self):
         """Sampling from a uniform DQNBuffers must return all-ones IS weights."""
@@ -554,10 +595,8 @@ class TestDQNBuffersUniform:
         _, _, weights = buffers.card.sample(10)
         assert torch.all(weights == 1.0)
 
-    def test_buffers_are_independent(self):
+    def test_trump_and_card_are_independent(self):
         buffers = DQNBuffers.default(UniformBufferConfig())
         add_to_uniform(buffers.card, 10)
-        assert len(buffers.card)     == 10
-        assert len(buffers.trump_0a) == 0
-        assert len(buffers.trump_0b) == 0
-
+        assert len(buffers.card) == 10
+        assert len(buffers.trump) == 0

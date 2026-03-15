@@ -3,6 +3,13 @@ __pycache__/
 *.py[codz]
 *$py.class
 
+.vscode/**
+memory/**
+results/**
+mlflow.db
+RL_PLAN.md
+.DS_Store
+**/.DS_Store
 # C extensions
 *.so
 
