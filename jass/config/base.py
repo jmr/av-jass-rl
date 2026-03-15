@@ -14,10 +14,10 @@ from jass.config.training import TrainingConfig
 class Config(BaseModel):
     """Root configuration object — wraps every sub-config."""
 
-    training:      TrainingConfig
+    training: TrainingConfig
     replay_buffer: ReplayBufferConfig
-    agent:         AgentConfig
-    network:       QNetworkConfig
+    agent: AgentConfig
+    network: QNetworkConfig
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> "Config":

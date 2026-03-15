@@ -1,8 +1,8 @@
-
 from dataclasses import dataclass
 
 import torch
 from jass.constant import Phase
+
 
 @dataclass
 class Transition:
@@ -18,13 +18,14 @@ class Transition:
         phase      : "trump_0a" | "trump_0b" | "card" — selects the correct head.
         priority   : |TD-error|^alpha + eps; updated after each gradient step.
     """
+
     obs: torch.Tensor
     action: int
     reward: float
     next_obs: torch.Tensor
     done: bool
     phase: Phase
-    priority: float = 1.0   # initialised high so new transitions are sampled soon
+    priority: float = 1.0  # initialised high so new transitions are sampled soon
 
 
 class SumTree:
@@ -32,15 +33,15 @@ class SumTree:
     Binary sum-tree that supports O(log N) priority updates and O(log N)
     weighted sampling.
 
-    The idea of the SumTree is to store the priorities in a binary tree structure. 
+    The idea of the SumTree is to store the priorities in a binary tree structure.
     When one need to sample a transition, the transition will be sampled proportional to its priority.
 
     By setting the priorities in a binary tree structure, we can efficiently update the priorities and sample transitions in logarithmic time.
-    The paradigm also changes. We take a value in the range [0, total) and traverse the tree to find the corresponding transition. 
+    The paradigm also changes. We take a value in the range [0, total) and traverse the tree to find the corresponding transition.
     |--trans0(3)--|------trans1(6)------|----trans2(5)----|------trans3(6)------|...
     0             3                     9                 14                    20
-    
-    Finding where the value e.g. 13 falls in the tree will select the transition 2 with priority 5. 
+
+    Finding where the value e.g. 13 falls in the tree will select the transition 2 with priority 5.
 
     As we sample the value uniformly, we are guaranteed to sample transitions in proportion to their priority.
     """
@@ -53,8 +54,8 @@ class SumTree:
         self.tree = [0.0] * (2 * capacity)
         # Data array to store the actual transitions, indexed by leaf position.
         self.data: list[Transition | None] = [None] * capacity
-        self._write = 0 # next leaf to overwrite (circular)
-        self._size = 0 # number of valid entries
+        self._write = 0  # next leaf to overwrite (circular)
+        self._size = 0  # number of valid entries
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -85,7 +86,7 @@ class SumTree:
     def size(self) -> int:
         """Return the actual size of the tree."""
         return self._size
-    
+
     def priority(self, idx: int) -> float:
         """Return the priority of the transition at data-array position `idx`."""
         return self.tree[self._leaf_index(idx)]
@@ -108,7 +109,7 @@ class SumTree:
 
     def update(self, pos: int, new_priority: float):
         """Update the priority of the transition at data-array position `pos`."""
-        leaf  = self._leaf_index(pos)
+        leaf = self._leaf_index(pos)
         delta = new_priority - self.tree[leaf]
         self.tree[leaf] = new_priority
         self._propagate(leaf, delta)
@@ -137,4 +138,3 @@ class SumTree:
                 node = left + 1
         pos = node - self.capacity
         return pos, self.data[pos]
-

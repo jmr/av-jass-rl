@@ -13,6 +13,7 @@ from jass.training.train_dqn import train as train_dqn
 
 from jass.config.base import Config
 
+
 def main():
     parser = argparse.ArgumentParser(
         description="Train a Jass RL agent from a YAML config file."
@@ -23,8 +24,6 @@ def main():
         help="Path to a YAML config file (e.g. configs/dqn_per.yaml)",
     )
     args = parser.parse_args()
-
-    
 
     with Path(args.config).open("r") as f:
         raw = yaml.safe_load(f)

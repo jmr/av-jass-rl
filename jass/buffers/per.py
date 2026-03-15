@@ -1,8 +1,9 @@
-
 import random
 import torch
 from jass.buffers.types import Transition, SumTree
 from jass.buffers.base import ReplayBuffer
+
+
 class PERBuffer(ReplayBuffer):
     """
     Prioritized Experience Replay buffer backed by a sum-tree.
@@ -28,25 +29,24 @@ class PERBuffer(ReplayBuffer):
         self.eps = eps
         self.beta_start = beta_start
         self.beta_steps = beta_steps
-        self._n_sampled = 0 # counts sample() calls for β annealing
+        self._n_sampled = 0  # counts sample() calls for β annealing
 
         self._tree = SumTree(capacity)
 
     def __len__(self) -> int:
         return self._tree.size
-    
+
     @property
     def position_to_write(self) -> int:
         """Return the next position to write a new transition."""
         return self._tree._write
-    
+
     @property
     def beta(self) -> float:
         """Current IS exponent, linearly annealed from beta_start to 1.0."""
         # Linearly scale the beta from beta_start to 1.0 over beta_steps sample() calls.
         fraction = min(1.0, self._n_sampled / self.beta_steps)
         return self.beta_start + fraction * (1.0 - self.beta_start)
-
 
     def add(
         self,
@@ -66,8 +66,12 @@ class PERBuffer(ReplayBuffer):
         out by high-priority old ones.
         """
         t = Transition(
-            obs=obs, action=action, reward=reward,
-            next_obs=next_obs, done=done, phase=phase,
+            obs=obs,
+            action=action,
+            reward=reward,
+            next_obs=next_obs,
+            done=done,
+            phase=phase,
             priority=self.max_priority,
         )
         self._tree.add(t)
@@ -98,7 +102,9 @@ class PERBuffer(ReplayBuffer):
         if priority > self.max_priority:
             self.max_priority = priority
 
-    def sample(self, batch_size: int) -> tuple[list["Transition"], list[int], torch.Tensor]:
+    def sample(
+        self, batch_size: int
+    ) -> tuple[list["Transition"], list[int], torch.Tensor]:
         """
         Sample a batch of transitions proportional to their priorities.
 
@@ -117,7 +123,6 @@ class PERBuffer(ReplayBuffer):
         total = self._tree.total
         # Get the length of a single segment; we will sample one value from each segment.
         segment = total / batch_size
-        
 
         transitions, indices, priorities = [], [], []
         for i in range(batch_size):
@@ -137,7 +142,7 @@ class PERBuffer(ReplayBuffer):
         # low-probability transition get higher weights, high-probability transitions get lower weights.
         # as we are dividing by the probability of sampling the transition, we are correcting for the bias introduced by non-uniform sampling.
         n = len(self)
-        weights = (1.0/(n * torch.tensor(priorities, dtype=torch.float32))) ** beta
-        weights = weights / weights.max()   # normalise to [0, 1]
+        weights = (1.0 / (n * torch.tensor(priorities, dtype=torch.float32))) ** beta
+        weights = weights / weights.max()  # normalise to [0, 1]
 
         return transitions, indices, weights

@@ -25,6 +25,7 @@ from jass.constant import Card, Color, Height, Phase
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def random_action(mask: torch.Tensor) -> int:
     """Pick a random valid action from a binary mask."""
     valid = mask.nonzero(as_tuple=True)[0].tolist()
@@ -65,17 +66,19 @@ def play_random_game(env: JassEnv, force_schieben: bool = False):
 # reset()
 # ---------------------------------------------------------------------------
 
+
 class TestReset:
     def test_phase_is_trump_0a(self):
         env = JassEnv()
         _, info = env.reset()
         assert info["phase"] == Phase.TRUMP_0A
 
-    def test_obs_shape_is_36(self):
-        """trump_0a observation must be a 36-dim hand vector."""
+    def test_obs_shape_is_37(self):
+        """trump_0a observation must be 37-dim (hand + schieben_flag=0)."""
         env = JassEnv()
         obs, _ = env.reset()
-        assert obs.shape == (36,)
+        assert obs.shape == (37,)
+        assert obs[-1].item() == 0.0  # schieben_flag is 0 in phase 0a
 
     def test_action_mask_has_five_ones(self):
         """All 5 trump actions (4 suits + Schieben) are always valid in phase 0a."""
@@ -96,12 +99,13 @@ class TestReset:
         play_random_game(env)  # complete a game
         obs2, info2 = env.reset()
         assert info2["phase"] == Phase.TRUMP_0A
-        assert obs2.shape == (36,)
+        assert obs2.shape == (37,)
 
 
 # ---------------------------------------------------------------------------
 # Phase transitions
 # ---------------------------------------------------------------------------
+
 
 class TestPhaseTransitions:
     def test_trump_0a_direct_commit_transitions_to_card(self):
@@ -124,13 +128,14 @@ class TestPhaseTransitions:
         assert reward == 0.0
         assert not terminated
 
-    def test_trump_0b_mask_has_four_actions(self):
-        """Partner cannot Schieben again — mask must have exactly 4 valid actions."""
+    def test_trump_0b_mask_has_four_valid_actions(self):
+        """Partner cannot Schieben again — mask is 5-dim but only 4 suits are valid."""
         env = JassEnv()
         env.reset()
         _, _, _, _, info = env.step(SCHIEBEN)
-        assert info["action_mask"].shape == (4,)
-        assert info["action_mask"].sum().item() == 4
+        assert info["action_mask"].shape == (5,)
+        assert info["action_mask"].sum().item() == 4  # SCHIEBEN (index 4) is masked out
+        assert info["action_mask"][4].item() == 0.0  # SCHIEBEN explicitly blocked
 
     def test_trump_0b_commit_transitions_to_card(self):
         """Choosing a suit in trump_0b must move to card phase."""
@@ -154,6 +159,7 @@ class TestPhaseTransitions:
 # Schieben mechanics
 # ---------------------------------------------------------------------------
 
+
 class TestSchieben:
     def test_original_chooser_leads_first_trick_after_schieben(self):
         """
@@ -164,8 +170,8 @@ class TestSchieben:
         env.reset()
         original_chooser = env.trump_chooser
 
-        env.step(SCHIEBEN)          # original chooser passes
-        _, _, _, _, info = env.step(Color.HEART)   # partner commits trump
+        env.step(SCHIEBEN)  # original chooser passes
+        _, _, _, _, info = env.step(Color.HEART)  # partner commits trump
         assert info["current_player"] == original_chooser
 
     def test_partner_is_correct_seat(self):
@@ -204,6 +210,7 @@ class TestSchieben:
 # Action mask correctness
 # ---------------------------------------------------------------------------
 
+
 class TestActionMask:
     def test_only_valid_cards_in_mask(self):
         """
@@ -217,8 +224,8 @@ class TestActionMask:
         played = set()
         for _ in range(36):
             player = env.current_player
-            mask   = env.engine.get_valid_move_mask(player)
-            valid  = env.engine.get_valid_moves(player)
+            mask = env.engine.get_valid_move_mask(player)
+            valid = env.engine.get_valid_moves(player)
 
             # Mask must agree with get_valid_moves
             for card in valid:
@@ -253,6 +260,7 @@ class TestActionMask:
 # Reward accounting
 # ---------------------------------------------------------------------------
 
+
 class TestRewards:
     def test_trump_steps_give_zero_reward(self):
         """Both trump_0a and trump_0b steps must return reward=0."""
@@ -268,7 +276,7 @@ class TestRewards:
         env = JassEnv()
         for _ in range(20):
             transitions = play_random_game(env)
-            last_reward  = transitions[-1][1]
+            last_reward = transitions[-1][1]
             last_trick_r = last_reward - (0.5 if last_reward > 0 else -0.5)
             # last_trick_r must be in [-1, 1] (normalised by 157)
             assert -1.0 <= last_trick_r <= 1.0
@@ -287,14 +295,18 @@ class TestRewards:
             trick_reward_sum = 0.0
             done = False
             while not done:
-                mask   = env.engine.get_valid_move_mask(env.current_player)
+                mask = env.engine.get_valid_move_mask(env.current_player)
                 action = random_action(mask)
                 _, reward, done, _, _ = env.step(action)
                 if not done:
                     trick_reward_sum += reward
                 else:
                     # Last step has terminal bonus; strip it
-                    terminal_bonus = 0.5 if env.engine.team_scores[0] > env.engine.team_scores[1] else -0.5
+                    terminal_bonus = (
+                        0.5
+                        if env.engine.team_scores[0] > env.engine.team_scores[1]
+                        else -0.5
+                    )
                     trick_reward_sum += reward - terminal_bonus
 
             expected = (env.engine.team_scores[0] - env.engine.team_scores[1]) / 157.0
@@ -313,6 +325,7 @@ class TestRewards:
 # Full episode integrity
 # ---------------------------------------------------------------------------
 
+
 class TestFullEpisode:
     def test_terminates_after_36_card_steps(self):
         """A full game must terminate in exactly 36 card-play steps."""
@@ -324,7 +337,7 @@ class TestFullEpisode:
             card_steps = 0
             done = False
             while not done:
-                mask   = env.engine.get_valid_move_mask(env.current_player)
+                mask = env.engine.get_valid_move_mask(env.current_player)
                 action = random_action(mask)
                 _, _, done, _, _ = env.step(action)
                 card_steps += 1
@@ -359,6 +372,7 @@ class TestFullEpisode:
 # Real-game trump chooser
 # ---------------------------------------------------------------------------
 
+
 class TestRealGameRule:
     def test_seven_of_diamonds_holder_is_chooser(self):
         """With real_game=True, the holder of the 7 of diamonds must be trump chooser."""
@@ -366,22 +380,21 @@ class TestRealGameRule:
         env = JassEnv()
         for _ in range(30):
             env.reset(real_game=True)
-            holder = next(
-                p for p in range(4) if seven in env.engine.hands[p]
-            )
+            holder = next(p for p in range(4) if seven in env.engine.hands[p])
             assert env.trump_chooser == holder
 
     def test_real_game_obs_shape_same_as_training(self):
         """real_game=True must return the same obs shape as the training mode."""
         env = JassEnv()
         obs_train, _ = env.reset(real_game=False)
-        obs_real,  _ = env.reset(real_game=True)
+        obs_real, _ = env.reset(real_game=True)
         assert obs_train.shape == obs_real.shape
 
 
 # ---------------------------------------------------------------------------
 # Throughput benchmark
 # ---------------------------------------------------------------------------
+
 
 class TestThroughput:
     def test_games_per_second(self):
@@ -390,12 +403,12 @@ class TestThroughput:
         No hard threshold — this test always passes and just prints the result
         so you have a baseline before optimising.
         """
-        env   = JassEnv()
-        N     = 500
+        env = JassEnv()
+        N = 500
         start = time.perf_counter()
         for _ in range(N):
             play_random_game(env)
         elapsed = time.perf_counter() - start
         gps = N / elapsed
         print(f"\n  Throughput: {gps:.0f} games/sec ({N} games in {elapsed:.2f}s)")
-        assert gps > 0   # trivially true; result is informational
+        assert gps > 0  # trivially true; result is informational

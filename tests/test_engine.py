@@ -22,10 +22,11 @@ from jass.constant import Card, Color, Height
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def make_engine(trump: Color = Color.SPADE) -> JassEngine:
     """Return an engine with trump set and empty hands."""
     e = JassEngine()
-    e.set_trump(trump, first_player=0, trump_choser=0)
+    e.set_trump(trump, first_player=0, trump_chooser=0)
     return e
 
 
@@ -57,6 +58,7 @@ def card_indices(cards: list[Card]) -> list[int]:
 # Card index encoding
 # ---------------------------------------------------------------------------
 
+
 class TestCardIndex:
     def test_roundtrip_all_cards(self):
         """card_to_idx and idx_to_card must be exact inverses for all 36 cards."""
@@ -86,6 +88,7 @@ class TestCardIndex:
 # Card distribution
 # ---------------------------------------------------------------------------
 
+
 class TestDistributeCards:
     def test_four_players_nine_cards_each(self):
         e = JassEngine()
@@ -109,6 +112,7 @@ class TestDistributeCards:
 # ---------------------------------------------------------------------------
 # hand_to_tensor
 # ---------------------------------------------------------------------------
+
 
 class TestHandToTensor:
     def test_shape(self):
@@ -135,7 +139,15 @@ class TestHandToTensor:
         e = make_engine()
         card = Card(Height.ACE, Color.SPADE)
         # Card must be in the hand before play_card() can remove it
-        set_hands(e, [[card], [Card(Height.SIX, Color.HEART)], [Card(Height.SIX, Color.DIAMOND)], [Card(Height.SIX, Color.CLUB)]])
+        set_hands(
+            e,
+            [
+                [card],
+                [Card(Height.SIX, Color.HEART)],
+                [Card(Height.SIX, Color.DIAMOND)],
+                [Card(Height.SIX, Color.CLUB)],
+            ],
+        )
         e.play_card(0, card)
         assert e.hand_to_tensor(0).sum().item() == 0
 
@@ -143,6 +155,7 @@ class TestHandToTensor:
 # ---------------------------------------------------------------------------
 # get_valid_moves
 # ---------------------------------------------------------------------------
+
 
 class TestValidMoves:
     def test_lead_can_play_anything(self):
@@ -157,7 +170,7 @@ class TestValidMoves:
         e = make_engine(trump=Color.SPADE)
         lead = Card(Height.ACE, Color.SPADE)
         spade_king = Card(Height.KING, Color.SPADE)
-        heart_ace  = Card(Height.ACE, Color.HEART)
+        heart_ace = Card(Height.ACE, Color.HEART)
         set_hands(e, [[lead], [spade_king, heart_ace], [], []])
         e.play_card(0, lead)
         valid = e.get_valid_moves(1)
@@ -166,9 +179,9 @@ class TestValidMoves:
     def test_trump_jack_exception_when_trump_led(self):
         """If the player's only trump is the Jack, they may play anything."""
         e = make_engine(trump=Color.SPADE)
-        lead       = Card(Height.ACE, Color.SPADE)
+        lead = Card(Height.ACE, Color.SPADE)
         trump_jack = Card(Height.JACK, Color.SPADE)
-        heart_ace  = Card(Height.ACE, Color.HEART)
+        heart_ace = Card(Height.ACE, Color.HEART)
         set_hands(e, [[lead], [trump_jack, heart_ace], [], []])
         e.play_card(0, lead)
         valid = e.get_valid_moves(1)
@@ -177,7 +190,7 @@ class TestValidMoves:
     def test_must_follow_suit_when_non_trump_led(self):
         """When non-trump is led, must follow that suit if possible."""
         e = make_engine(trump=Color.SPADE)
-        lead       = Card(Height.ACE,  Color.HEART)
+        lead = Card(Height.ACE, Color.HEART)
         heart_king = Card(Height.KING, Color.HEART)
         diamond_ace = Card(Height.ACE, Color.DIAMOND)
         set_hands(e, [[lead], [heart_king, diamond_ace], [], []])
@@ -188,10 +201,10 @@ class TestValidMoves:
     def test_void_in_lead_can_play_anything(self):
         """If void in the lead suit, any card (including trump) is valid."""
         e = make_engine(trump=Color.SPADE)
-        lead        = Card(Height.ACE, Color.HEART)
-        spade_ace   = Card(Height.ACE, Color.SPADE)
+        lead = Card(Height.ACE, Color.HEART)
+        spade_ace = Card(Height.ACE, Color.SPADE)
         diamond_ace = Card(Height.ACE, Color.DIAMOND)
-        p1_hand     = [spade_ace, diamond_ace]
+        p1_hand = [spade_ace, diamond_ace]
         set_hands(e, [[lead], p1_hand, [], []])
         e.play_card(0, lead)
         valid = e.get_valid_moves(1)
@@ -200,25 +213,25 @@ class TestValidMoves:
     def test_cannot_undertrump(self):
         """Cannot play a lower trump than one already in the trick if other options exist."""
         e = make_engine(trump=Color.SPADE)
-        lead        = Card(Height.ACE,  Color.HEART)
-        spade_king  = Card(Height.KING, Color.SPADE)   # strength 19
-        spade_six   = Card(Height.SIX,  Color.SPADE)   # strength 12 < 19 → undertrump
-        diamond_ace = Card(Height.ACE,  Color.DIAMOND)
+        lead = Card(Height.ACE, Color.HEART)
+        spade_king = Card(Height.KING, Color.SPADE)  # strength 19
+        spade_six = Card(Height.SIX, Color.SPADE)  # strength 12 < 19 → undertrump
+        diamond_ace = Card(Height.ACE, Color.DIAMOND)
         set_hands(e, [[lead], [spade_king], [spade_six, diamond_ace], []])
         e.play_card(0, lead)
         e.play_card(1, spade_king)
         valid = e.get_valid_moves(2)
         valid_indices = card_indices(valid)
         assert JassEngine.card_to_idx(diamond_ace) in valid_indices
-        assert JassEngine.card_to_idx(spade_six)   not in valid_indices
+        assert JassEngine.card_to_idx(spade_six) not in valid_indices
 
     def test_undertrump_allowed_when_only_have_lower_trumps(self):
         """If the entire hand consists of lower trumps, undertrumping is forced."""
         e = make_engine(trump=Color.SPADE)
-        lead        = Card(Height.ACE,   Color.HEART)
-        spade_king  = Card(Height.KING,  Color.SPADE)   # strength 19
-        spade_six   = Card(Height.SIX,   Color.SPADE)   # strength 12
-        spade_seven = Card(Height.SEVEN, Color.SPADE)   # strength 13
+        lead = Card(Height.ACE, Color.HEART)
+        spade_king = Card(Height.KING, Color.SPADE)  # strength 19
+        spade_six = Card(Height.SIX, Color.SPADE)  # strength 12
+        spade_seven = Card(Height.SEVEN, Color.SPADE)  # strength 13
         set_hands(e, [[lead], [spade_king], [spade_six, spade_seven], []])
         e.play_card(0, lead)
         e.play_card(1, spade_king)
@@ -228,8 +241,8 @@ class TestValidMoves:
     def test_no_trump_in_hand_when_trump_led(self):
         """When trump is led and player has no trump, any card is valid."""
         e = make_engine(trump=Color.SPADE)
-        lead        = Card(Height.ACE, Color.SPADE)
-        heart_ace   = Card(Height.ACE, Color.HEART)
+        lead = Card(Height.ACE, Color.SPADE)
+        heart_ace = Card(Height.ACE, Color.HEART)
         diamond_ace = Card(Height.ACE, Color.DIAMOND)
         set_hands(e, [[lead], [heart_ace, diamond_ace], [], []])
         e.play_card(0, lead)
@@ -241,71 +254,90 @@ class TestValidMoves:
 # resolve_trick — winner determination
 # ---------------------------------------------------------------------------
 
+
 class TestResolveTrick:
     def test_highest_lead_suit_wins(self):
         """With no trump played, the highest card of the lead suit wins."""
         e = make_engine(trump=Color.SPADE)
-        winner = play_trick(e, [
-            (0, Card(Height.TEN,  Color.HEART)),   # lead
-            (1, Card(Height.ACE,  Color.HEART)),   # higher → wins
-            (2, Card(Height.KING, Color.HEART)),
-            (3, Card(Height.NINE, Color.DIAMOND)),  # off-suit, irrelevant
-        ])
+        winner = play_trick(
+            e,
+            [
+                (0, Card(Height.TEN, Color.HEART)),  # lead
+                (1, Card(Height.ACE, Color.HEART)),  # higher → wins
+                (2, Card(Height.KING, Color.HEART)),
+                (3, Card(Height.NINE, Color.DIAMOND)),  # off-suit, irrelevant
+            ],
+        )
         assert winner == 1
 
     def test_trump_beats_lead_suit(self):
         """A trump card beats any non-trump, regardless of height."""
         e = make_engine(trump=Color.SPADE)
-        winner = play_trick(e, [
-            (0, Card(Height.ACE,  Color.HEART)),   # lead, highest heart
-            (1, Card(Height.SIX,  Color.SPADE)),   # lowest trump → still wins
-            (2, Card(Height.KING, Color.HEART)),
-            (3, Card(Height.QUEEN, Color.HEART)),
-        ])
+        winner = play_trick(
+            e,
+            [
+                (0, Card(Height.ACE, Color.HEART)),  # lead, highest heart
+                (1, Card(Height.SIX, Color.SPADE)),  # lowest trump → still wins
+                (2, Card(Height.KING, Color.HEART)),
+                (3, Card(Height.QUEEN, Color.HEART)),
+            ],
+        )
         assert winner == 1
 
     def test_highest_trump_wins_when_multiple_trumps(self):
         """The highest trump card wins if multiple trump cards are played."""
         e = make_engine(trump=Color.SPADE)
-        winner = play_trick(e, [
-            (0, Card(Height.ACE,  Color.HEART)),
-            (1, Card(Height.KING, Color.SPADE)),   # trump, strength 19
-            (2, Card(Height.ACE,  Color.SPADE)),   # trump, strength 20 → wins
-            (3, Card(Height.QUEEN, Color.SPADE)),  # trump, lower
-        ])
+        winner = play_trick(
+            e,
+            [
+                (0, Card(Height.ACE, Color.HEART)),
+                (1, Card(Height.KING, Color.SPADE)),  # trump, strength 19
+                (2, Card(Height.ACE, Color.SPADE)),  # trump, strength 20 → wins
+                (3, Card(Height.QUEEN, Color.SPADE)),  # trump, lower
+            ],
+        )
         assert winner == 2
 
     def test_jack_of_trump_is_highest(self):
         """The Jack of trump (strength 100) beats all other trump cards."""
         e = make_engine(trump=Color.SPADE)
-        winner = play_trick(e, [
-            (0, Card(Height.ACE,  Color.HEART)),
-            (1, Card(Height.ACE,  Color.SPADE)),   # strength 20
-            (2, Card(Height.NINE, Color.SPADE)),   # strength 99
-            (3, Card(Height.JACK, Color.SPADE)),   # strength 100 → wins
-        ])
+        winner = play_trick(
+            e,
+            [
+                (0, Card(Height.ACE, Color.HEART)),
+                (1, Card(Height.ACE, Color.SPADE)),  # strength 20
+                (2, Card(Height.NINE, Color.SPADE)),  # strength 99
+                (3, Card(Height.JACK, Color.SPADE)),  # strength 100 → wins
+            ],
+        )
         assert winner == 3
 
     def test_nine_of_trump_beats_ace_of_trump(self):
         """The Nine of trump (strength 99) beats the Ace of trump (strength 20)."""
         e = make_engine(trump=Color.SPADE)
-        winner = play_trick(e, [
-            (0, Card(Height.ACE,  Color.HEART)),
-            (1, Card(Height.ACE,  Color.SPADE)),   # strength 20
-            (2, Card(Height.NINE, Color.SPADE)),   # strength 99 → wins
-            (3, Card(Height.KING, Color.SPADE)),
-        ])
+        winner = play_trick(
+            e,
+            [
+                (0, Card(Height.ACE, Color.HEART)),
+                (1, Card(Height.ACE, Color.SPADE)),  # strength 20
+                (2, Card(Height.NINE, Color.SPADE)),  # strength 99 → wins
+                (3, Card(Height.KING, Color.SPADE)),
+            ],
+        )
         assert winner == 2
 
     def test_off_suit_non_trump_never_wins(self):
         """A card that is neither the lead suit nor trump can never win."""
         e = make_engine(trump=Color.SPADE)
-        winner = play_trick(e, [
-            (0, Card(Height.SIX,  Color.HEART)),   # lead (weakest heart)
-            (1, Card(Height.ACE,  Color.DIAMOND)),  # off-suit → cannot win
-            (2, Card(Height.ACE,  Color.CLUB)),     # off-suit → cannot win
-            (3, Card(Height.KING, Color.DIAMOND)),  # off-suit → cannot win
-        ])
+        winner = play_trick(
+            e,
+            [
+                (0, Card(Height.SIX, Color.HEART)),  # lead (weakest heart)
+                (1, Card(Height.ACE, Color.DIAMOND)),  # off-suit → cannot win
+                (2, Card(Height.ACE, Color.CLUB)),  # off-suit → cannot win
+                (3, Card(Height.KING, Color.DIAMOND)),  # off-suit → cannot win
+            ],
+        )
         assert winner == 0  # original lead wins by default
 
 
@@ -313,29 +345,36 @@ class TestResolveTrick:
 # resolve_trick — scoring
 # ---------------------------------------------------------------------------
 
+
 class TestScoring:
     def test_normal_card_points(self):
         """Point values for non-trump cards must match SCORING_NORMAL."""
         e = make_engine(trump=Color.SPADE)
         # Trick: all hearts (non-trump) — ACE(11) + KING(4) + TEN(10) + QUEEN(3) = 28
-        play_trick(e, [
-            (0, Card(Height.ACE,   Color.HEART)),
-            (1, Card(Height.KING,  Color.HEART)),
-            (2, Card(Height.TEN,   Color.HEART)),
-            (3, Card(Height.QUEEN, Color.HEART)),
-        ])
+        play_trick(
+            e,
+            [
+                (0, Card(Height.ACE, Color.HEART)),
+                (1, Card(Height.KING, Color.HEART)),
+                (2, Card(Height.TEN, Color.HEART)),
+                (3, Card(Height.QUEEN, Color.HEART)),
+            ],
+        )
         assert e.team_scores[0] == 11 + 4 + 10 + 3  # P0 wins → Team 0
 
     def test_trump_card_points(self):
         """Point values for trump cards must match SCORING_TRUMP (Jack=20, Nine=14)."""
         e = make_engine(trump=Color.SPADE)
         # Trick: trump Jack wins; includes Nine of trump (14) and Ace of trump (11)
-        play_trick(e, [
-            (0, Card(Height.ACE,  Color.HEART)),
-            (1, Card(Height.JACK, Color.SPADE)),   # wins, 20 pts
-            (2, Card(Height.NINE, Color.SPADE)),   # 14 pts
-            (3, Card(Height.ACE,  Color.SPADE)),   # 11 pts
-        ])
+        play_trick(
+            e,
+            [
+                (0, Card(Height.ACE, Color.HEART)),
+                (1, Card(Height.JACK, Color.SPADE)),  # wins, 20 pts
+                (2, Card(Height.NINE, Color.SPADE)),  # 14 pts
+                (3, Card(Height.ACE, Color.SPADE)),  # 11 pts
+            ],
+        )
         # Heart Ace = 11 (normal), Trump Jack = 20, Trump Nine = 14, Trump Ace = 11
         assert e.team_scores[1] == 11 + 20 + 14 + 11  # P1 → Team 1
 
@@ -343,15 +382,18 @@ class TestScoring:
         """The last (9th) trick awards 5 extra points to the winner."""
         # Shortcut: inject fake history to put engine in "last trick" state
         e2 = make_engine(trump=Color.SPADE)
-        e2.history = [[] for _ in range(8)]   # 8 fake completed tricks
-        e2.winner_idxs = [0] * 8              # Team 0 won all so far
+        e2.history = [[] for _ in range(8)]  # 8 fake completed tricks
+        e2.winner_idxs = [0] * 8  # Team 0 won all so far
         # Play the 9th trick (all zero-point cards except the 5-point bonus)
-        play_trick(e2, [
-            (0, Card(Height.SIX, Color.HEART)),
-            (1, Card(Height.SIX, Color.DIAMOND)),
-            (2, Card(Height.SIX, Color.CLUB)),
-            (3, Card(Height.SIX, Color.SPADE)),  # trump six wins (strength 12)
-        ])
+        play_trick(
+            e2,
+            [
+                (0, Card(Height.SIX, Color.HEART)),
+                (1, Card(Height.SIX, Color.DIAMOND)),
+                (2, Card(Height.SIX, Color.CLUB)),
+                (3, Card(Height.SIX, Color.SPADE)),  # trump six wins (strength 12)
+            ],
+        )
         # P3 (Team 1) wins last trick: 0 pts from cards + 5 last-trick bonus
         assert e2.team_scores[1] == 5
 
@@ -359,14 +401,17 @@ class TestScoring:
         """If one team wins all 9 tricks, they get an extra 100-point match bonus."""
         e = make_engine(trump=Color.SPADE)
         e.history = [[] for _ in range(8)]
-        e.winner_idxs = [0] * 8   # Team 0 won all 8 previous tricks
+        e.winner_idxs = [0] * 8  # Team 0 won all 8 previous tricks
         # Team 0 wins the last trick too (P0 leads trump ACE, wins)
-        play_trick(e, [
-            (0, Card(Height.ACE, Color.SPADE)),   # wins
-            (1, Card(Height.SIX, Color.HEART)),
-            (2, Card(Height.SIX, Color.DIAMOND)),
-            (3, Card(Height.SIX, Color.CLUB)),
-        ])
+        play_trick(
+            e,
+            [
+                (0, Card(Height.ACE, Color.SPADE)),  # wins
+                (1, Card(Height.SIX, Color.HEART)),
+                (2, Card(Height.SIX, Color.DIAMOND)),
+                (3, Card(Height.SIX, Color.CLUB)),
+            ],
+        )
         # sum(winner_idxs) == 0 → match → 100 bonus + 5 last trick + 11 ace
         assert e.team_scores[0] == 11 + 5 + 100
 
@@ -375,28 +420,35 @@ class TestScoring:
 # void_suits tracking
 # ---------------------------------------------------------------------------
 
+
 class TestVoidSuits:
     def test_void_recorded_when_discarding(self):
         """void_suits[player, lead_color] must be set when a player discards."""
         e = make_engine(trump=Color.SPADE)
         # P0 leads HEART; P1 plays DIAMOND (neither lead nor trump) → void in HEART
-        play_trick(e, [
-            (0, Card(Height.ACE, Color.HEART)),
-            (1, Card(Height.ACE, Color.DIAMOND)),  # discard → void in HEART
-            (2, Card(Height.SIX, Color.HEART)),
-            (3, Card(Height.SIX, Color.HEART)),
-        ])
+        play_trick(
+            e,
+            [
+                (0, Card(Height.ACE, Color.HEART)),
+                (1, Card(Height.ACE, Color.DIAMOND)),  # discard → void in HEART
+                (2, Card(Height.SIX, Color.HEART)),
+                (3, Card(Height.SIX, Color.HEART)),
+            ],
+        )
         assert e.void_suits[1, Color.HEART.value].item() == 1.0
 
     def test_void_not_set_for_lead_player(self):
         """The lead player's void status is never updated (they chose the suit)."""
         e = make_engine(trump=Color.SPADE)
-        play_trick(e, [
-            (0, Card(Height.SIX, Color.HEART)),
-            (1, Card(Height.SIX, Color.HEART)),
-            (2, Card(Height.SIX, Color.HEART)),
-            (3, Card(Height.SIX, Color.HEART)),
-        ])
+        play_trick(
+            e,
+            [
+                (0, Card(Height.SIX, Color.HEART)),
+                (1, Card(Height.SIX, Color.HEART)),
+                (2, Card(Height.SIX, Color.HEART)),
+                (3, Card(Height.SIX, Color.HEART)),
+            ],
+        )
         assert e.void_suits[0, Color.HEART.value].item() == 0.0
 
 
@@ -404,18 +456,19 @@ class TestVoidSuits:
 # get_state_for_choice
 # ---------------------------------------------------------------------------
 
+
 class TestGetStateForChoice:
     def test_shape(self):
         e = JassEngine()
         e.distribute_cards()
-        e.set_trump(Color.SPADE, first_player=0, trump_choser=0)
+        e.set_trump(Color.SPADE, first_player=0, trump_chooser=0)
         assert e.get_state_for_choice(0).shape == (1681,)
 
     def test_hand_section_matches_hand_to_tensor(self):
         """First 36 dims must equal hand_to_tensor for the same player."""
         e = JassEngine()
         e.distribute_cards()
-        e.set_trump(Color.SPADE, first_player=0, trump_choser=0)
+        e.set_trump(Color.SPADE, first_player=0, trump_chooser=0)
         state = e.get_state_for_choice(0)
         assert torch.equal(state[:36], e.hand_to_tensor(0))
 
@@ -423,7 +476,7 @@ class TestGetStateForChoice:
         """The trump one-hot must match the set trump."""
         e = JassEngine()
         e.distribute_cards()
-        e.set_trump(Color.HEART, first_player=0, trump_choser=0)
+        e.set_trump(Color.HEART, first_player=0, trump_chooser=0)
         state = e.get_state_for_choice(0)
         # Layout: hand(36) + trick(160) + hist(1440) + chooser(4) = 1640, then trump(4)
         trump_vec = state[1640:1644]
@@ -434,7 +487,7 @@ class TestGetStateForChoice:
         """Last dim must be 1 when engine.schieben=True, 0 otherwise."""
         e = JassEngine()
         e.distribute_cards()
-        e.set_trump(Color.SPADE, first_player=0, trump_choser=0, schieben=False)
+        e.set_trump(Color.SPADE, first_player=0, trump_chooser=0, schieben=False)
         assert e.get_state_for_choice(0)[-1].item() == 0.0
 
         e.schieben = True
@@ -444,12 +497,15 @@ class TestGetStateForChoice:
         """Players 0 and 1 must see different relative encodings of the same trick."""
         e = make_engine(trump=Color.SPADE)
         ace = Card(Height.ACE, Color.HEART)
-        set_hands(e, [
-            [ace],
-            [Card(Height.KING,  Color.HEART)],
-            [Card(Height.QUEEN, Color.HEART)],
-            [Card(Height.JACK,  Color.HEART)],
-        ])
+        set_hands(
+            e,
+            [
+                [ace],
+                [Card(Height.KING, Color.HEART)],
+                [Card(Height.QUEEN, Color.HEART)],
+                [Card(Height.JACK, Color.HEART)],
+            ],
+        )
         e.play_card(0, ace)  # ace is in P0's hand, so remove works
 
         state_p0 = e.get_state_for_choice(0)
@@ -472,18 +528,20 @@ class TestGetStateForChoice:
 # Full game integrity
 # ---------------------------------------------------------------------------
 
+
 class TestFullGame:
     def _play_random_game(self) -> JassEngine:
         """Play a complete random game and return the engine."""
         import random
+
         e = JassEngine()
         e.distribute_cards()
-        e.set_trump(Color(random.randint(0, 3)), first_player=0, trump_choser=0)
+        e.set_trump(Color(random.randint(0, 3)), first_player=0, trump_chooser=0)
         current = 0
         for _ in range(9):
             for _ in range(4):
                 valid = e.get_valid_moves(current)
-                card  = random.choice(valid)
+                card = random.choice(valid)
                 e.play_card(current, card)
                 current = e.current_player
             winner = e.resolve_trick()

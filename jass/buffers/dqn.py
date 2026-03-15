@@ -12,7 +12,11 @@ Buffer = Union[PERBuffer, UniformBuffer]
 
 class DQNBuffers:
     """
-    Container for the three per-phase replay buffers used by DQN.
+    Container for the two per-phase replay buffers used by DQN.
+
+    TRUMP_0A and TRUMP_0B share a single trump buffer. Both phases use the
+    same 37-dim observation (hand + schieben_flag) and the same 5-action head,
+    so pooling their transitions gives the trump head more and more diverse data.
 
     The concrete buffer type (PER or Uniform) is determined by the config
     passed to `default()`. Both share the same interface (add / sample /
@@ -22,29 +26,22 @@ class DQNBuffers:
     Usage:
         buffers = DQNBuffers.default(PERBufferConfig())
         buffers = DQNBuffers.default(UniformBufferConfig())
-        buffers.trump_0a.add(...)
+        buffers.trump.add(...)
         buffers.card.add(...)
     """
 
-    def __init__(self, trump_0a: Buffer, trump_0b: Buffer, card: Buffer):
-        self.trump_0a = trump_0a
-        self.trump_0b = trump_0b
-        self.card     = card
+    def __init__(self, trump: Buffer, card: Buffer):
+        self.trump = trump
+        self.card = card
 
     @classmethod
     def default(
         cls,
         config: Union[PERBufferConfig, UniformBufferConfig],
     ) -> "DQNBuffers":
-        """
-        Build the three buffers from a replay-buffer config.
-
-        Args:
-            config : A PERBufferConfig or UniformBufferConfig.
-                     Defaults to PERBufferConfig() (standard PER with
-                     the capacities from RL_PLAN.md) when omitted.
-        """
+        """Build the two buffers from a replay-buffer config."""
         if config.type == "per":
+
             def _make(capacity: int) -> PERBuffer:
                 return PERBuffer(
                     capacity=capacity,
@@ -54,23 +51,21 @@ class DQNBuffers:
                     eps=config.eps,
                 )
         elif config.type == "uniform":
+
             def _make(capacity: int) -> UniformBuffer:
                 return UniformBuffer(capacity=capacity)
         else:
             raise ValueError(f"Unknown buffer type: {config.type!r}")
 
         return cls(
-            trump_0a = _make(config.capacity_trump_0a),
-            trump_0b = _make(config.capacity_trump_0b),
-            card = _make(config.capacity_card),
+            trump=_make(config.capacity_trump),
+            card=_make(config.capacity_card),
         )
 
     def buffer_for(self, phase: Phase) -> Buffer:
-        """Return the buffer corresponding to a phase."""
-        if phase == Phase.TRUMP_0A:
-            return self.trump_0a
-        if phase == Phase.TRUMP_0B:
-            return self.trump_0b
+        """Return the buffer corresponding to a phase. Both trump phases share one buffer."""
+        if phase in (Phase.TRUMP_0A, Phase.TRUMP_0B):
+            return self.trump
         if phase == Phase.CARD:
             return self.card
         raise ValueError(f"Unknown phase: {phase!r}")
