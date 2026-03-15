@@ -60,8 +60,12 @@ class JassEnv(gym.Env):
 
         # These are all set properly in reset();
         self.phase: Phase = Phase.TRUMP_0A
-        self.trump_chooser: int = 0   # seat of the *original* chooser; fixed for the episode
-        self.first_player: int = 0    # same as trump_chooser; always leads the first trick
+        self.trump_chooser: int = (
+            0  # seat of the *original* chooser; fixed for the episode
+        )
+        self.first_player: int = (
+            0  # same as trump_chooser; always leads the first trick
+        )
         self.current_player: int = 0  # seat that must act on the next step()
 
     # ---------------------------------------------------------------------------
@@ -93,8 +97,8 @@ class JassEnv(gym.Env):
         self.first_player = self.trump_chooser
         self.current_player = self.trump_chooser
 
-        obs  = self._obs_trump_0a(self.current_player)
-        mask = torch.ones(5) # all 5 trump actions are always valid in phase 0a
+        obs = self._obs_trump_0a(self.current_player)
+        mask = torch.ones(5)  # all 5 trump actions are always valid in phase 0a
         return obs, self._info(Phase.TRUMP_0A, mask)
 
     def step(self, action: int):
@@ -131,8 +135,9 @@ class JassEnv(gym.Env):
             partner = (self.trump_chooser + 2) % 4
             self.current_player = partner
 
-            obs  = self._obs_trump_0b(partner)
-            mask = torch.ones(4)  # 4 suits only; a second Schieben is not allowed
+            obs = self._obs_trump_0b(partner)
+            mask = torch.ones(5)
+            mask[4] = 0  # 4 suits only; a second Schieben is not allowed
             return obs, 0.0, False, False, self._info(Phase.TRUMP_0B, mask)
 
         # Chooser commits to a suit
@@ -173,9 +178,11 @@ class JassEnv(gym.Env):
         if len(self.engine.current_trick) == 4:
             # engine.resolve_trick() updates team_scores in place and clears current_trick.
             scores_before = list(self.engine.team_scores)
-            winner_idx = self.engine.resolve_trick() # returns player index (0-3)
-            team_winner = winner_idx % 2 # 0 = Team 0, 1 = Team 1
-            trick_pts = self.engine.team_scores[team_winner] - scores_before[team_winner]
+            winner_idx = self.engine.resolve_trick()  # returns player index (0-3)
+            team_winner = winner_idx % 2  # 0 = Team 0, 1 = Team 1
+            trick_pts = (
+                self.engine.team_scores[team_winner] - scores_before[team_winner]
+            )
             reward = trick_pts / 157.0 if team_winner == 0 else -trick_pts / 157.0
 
             # The trick winner leads the next trick
@@ -186,7 +193,11 @@ class JassEnv(gym.Env):
                 # The 0.5 magnitude matches the scale of a single high-value trick
                 # (~14 pts / 157 ≈ 0.09) so it is meaningful without dominating.
                 terminated = True
-                reward += 0.5 if self.engine.team_scores[0] > self.engine.team_scores[1] else -0.5
+                reward += (
+                    0.5
+                    if self.engine.team_scores[0] > self.engine.team_scores[1]
+                    else -0.5
+                )
         else:
             # Mid-trick: play passes clockwise to the next seat.
             self.current_player = self.engine.current_player
@@ -208,12 +219,14 @@ class JassEnv(gym.Env):
 
     def _obs_trump_0a(self, player_idx: int) -> torch.Tensor:
         """
-        36-dim observation for the initial trump chooser.
+        37-dim observation for the initial trump chooser.
 
-        Trump selection is pure hand evaluation — the optimal suit to pick depends
-        only on which power cards (Jack, Nine, Ace) you hold.
+        hand(36) + schieben_flag(1) = 0.0 (free choice — SCHIEBEN is available).
+        Matches _obs_trump_0b layout so both phases feed the same network head.
         """
-        return self.engine.hand_to_tensor(player_idx)
+        hand = self.engine.hand_to_tensor(player_idx)  # (36,)
+        flag = torch.tensor([0.0])  # (1,) — free choice marker
+        return torch.cat([hand, flag])
 
     def _obs_trump_0b(self, player_idx: int) -> torch.Tensor:
         """
@@ -251,8 +264,8 @@ class JassEnv(gym.Env):
         self.engine.set_trump(
             trump,
             first_player=self.first_player,
-            trump_choser=self.trump_chooser,
-            schieben=schieben
+            trump_chooser=self.trump_chooser,
+            schieben=schieben,
         )
         self.current_player = self.first_player
         self.phase = Phase.CARD

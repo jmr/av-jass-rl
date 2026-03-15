@@ -5,8 +5,6 @@ from typing import List
 from jass.constant import Card, Color, Height, SCORING_NORMAL, SCORING_TRUMP
 
 
-
-
 class JassEngine:
     def __init__(self):
         self.card_collections = [
@@ -42,10 +40,16 @@ class JassEngine:
         random.shuffle(deck)
         self.hands = [deck[i * 9 : (i + 1) * 9] for i in range(4)]
 
-    def set_trump(self, trump: Color, first_player: int, trump_choser: int, schieben: bool = False):
+    def set_trump(
+        self,
+        trump: Color,
+        first_player: int,
+        trump_chooser: int,
+        schieben: bool = False,
+    ):
         """After decision, set the trump, who chose and who is the first to play."""
         self.trump = trump
-        self.trump_chooser = trump_choser
+        self.trump_chooser = trump_chooser
         self.current_player = first_player
         self.schieben = schieben
 
@@ -167,15 +171,19 @@ class JassEngine:
                     card
                 ) > self._get_card_strength(best_card)
             elif card.color == lead_color and best_card.color != self.trump:
-                # if the card color is not trump but it is the lead card color, then it beats if the card strenght is greater
+                # if the card color is not trump but it is the lead card color,
+                # then it beats if the card strength is greater
                 # than the best card
                 is_better = self._get_card_strength(card) > self._get_card_strength(
                     best_card
                 )
             else:
-                # in this case, the card is not better and the player didn't the lead color nor the trump,
-                # aka it doesn't have the color any more, we can record it in our session state
-                self.void_suits[p_idx, lead_color.value]=1
+                # The card is not trump and either doesn't match the lead color
+                # or matches but can't beat a trump best card.
+                if card.color != lead_color:
+                    # Player didn't follow the lead color nor play trump —
+                    # they are void in the lead suit, record it.
+                    self.void_suits[p_idx, lead_color.value] = 1
                 is_better = False
             if is_better:
                 best_card, winner_idx = card, p_idx
@@ -229,6 +237,7 @@ class JassEngine:
             ──────────────────
             Total         1681
         """
+
         def rel(p_idx: int) -> int:
             return (p_idx - player_id) % 4
 
@@ -268,32 +277,36 @@ class JassEngine:
             void_relative[rel(p_idx)] = self.void_suits[p_idx]
 
         # --- Team scores normalised (2) — [my_score, opponent_score] ---
-        scores_vec = torch.tensor([
-            self.team_scores[my_team] / 157.0,
-            self.team_scores[1 - my_team] / 157.0,
-        ])
+        scores_vec = torch.tensor(
+            [
+                self.team_scores[my_team] / 157.0,
+                self.team_scores[1 - my_team] / 157.0,
+            ]
+        )
 
         # --- Trick winner history (9 + 9 = 18) ---
         # played_mask: 1 if trick t has been completed
         # winner_vec:  0 = my team won, 1 = opponent team won (0 for unplayed slots)
         played_mask = torch.zeros(9)
-        winner_vec  = torch.zeros(9)
+        winner_vec = torch.zeros(9)
         for t_idx, team_winner in enumerate(self.winner_idxs):
             played_mask[t_idx] = 1.0
-            winner_vec[t_idx]  = 0.0 if team_winner == my_team else 1.0
+            winner_vec[t_idx] = 0.0 if team_winner == my_team else 1.0
 
         # --- Schieben flag (1) ---
         schieben_vec = torch.tensor([1.0 if self.schieben else 0.0])
 
-        return torch.cat([
-            hand_vec,                # 36
-            trick_tensor.flatten(),  # 160
-            hist_tensor.flatten(),   # 1440
-            chooser_vec,             # 4
-            trump_vec,               # 4
-            void_relative.flatten(), # 16
-            scores_vec,              # 2
-            played_mask,             # 9
-            winner_vec,              # 9
-            schieben_vec,            # 1
-        ])
+        return torch.cat(
+            [
+                hand_vec,  # 36
+                trick_tensor.flatten(),  # 160
+                hist_tensor.flatten(),  # 1440
+                chooser_vec,  # 4
+                trump_vec,  # 4
+                void_relative.flatten(),  # 16
+                scores_vec,  # 2
+                played_mask,  # 9
+                winner_vec,  # 9
+                schieben_vec,  # 1
+            ]
+        )
