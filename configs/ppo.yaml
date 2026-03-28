@@ -1,0 +1,50 @@
+# PPO with centralized critic (CTDE)
+# Run: python -m jass.training.train configs/ppo.yaml
+
+training:
+  device: cpu           # cpu | cuda | mps
+  seed: 42
+  episodes: 5000000
+  opponent_pool: 20
+  opponent_update: 500
+  log_interval: 500
+  save_interval: 100000
+  checkpoint_dir: checkpoints/ppo
+  num_envs: 8
+  checkpoint: null      # set to a .pt path to resume
+  mlflow_experiment: jass-ppo
+  mlflow_run_name: null # auto-generated from timestamp if null
+
+agent:
+  type: ppo
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_epsilon: 0.2
+  entropy_coef: 0.01
+  value_coef: 0.5
+  n_epochs: 4
+  mini_batch_size: 256
+  rollout_steps: 2048
+  lr_actor: 3.0e-4
+  lr_critic: 3.0e-4
+  max_grad_norm: 0.5
+
+actor_critic_network:
+  actor_trump:
+    layers:
+      - units: 64
+        layer_norm: false
+      - units: 64
+        layer_norm: false
+  actor_card:
+    layers:
+      - units: 512
+        layer_norm: true
+      - units: 256
+        layer_norm: true
+  critic:
+    layers:
+      - units: 512
+        layer_norm: true
+      - units: 256
+        layer_norm: true

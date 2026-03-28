@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from pydantic import BaseModel, Field
 
 
@@ -37,6 +35,36 @@ class QNetworkConfig(BaseModel):
         default_factory=lambda: HeadConfig(layers=[LayerConfig(units=64)])
     )
     card: HeadConfig = Field(
+        default_factory=lambda: HeadConfig(
+            layers=[
+                LayerConfig(units=512, layer_norm=True),
+                LayerConfig(units=256, layer_norm=True),
+            ]
+        )
+    )
+
+
+class ActorCriticNetworkConfig(BaseModel):
+    """Architecture for the PPO actor-critic network.
+
+    actor_trump : trump head of the actor   (37  → 5,  shared for 0a/0b)
+    actor_card  : card head of the actor    (1681 → 36)
+    critic      : shared HeadConfig for both critic heads (input dim
+                  is determined at construction time by centralized flag).
+    """
+
+    actor_trump: HeadConfig = Field(
+        default_factory=lambda: HeadConfig(layers=[LayerConfig(units=64)])
+    )
+    actor_card: HeadConfig = Field(
+        default_factory=lambda: HeadConfig(
+            layers=[
+                LayerConfig(units=512, layer_norm=True),
+                LayerConfig(units=256, layer_norm=True),
+            ]
+        )
+    )
+    critic: HeadConfig = Field(
         default_factory=lambda: HeadConfig(
             layers=[
                 LayerConfig(units=512, layer_norm=True),

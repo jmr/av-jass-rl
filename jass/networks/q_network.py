@@ -27,36 +27,9 @@ Usage (inference):
 import torch
 import torch.nn as nn
 
-from jass.config.network import HeadConfig, QNetworkConfig
+from jass.config.network import QNetworkConfig
 from jass.constant import Phase
-
-
-def _build_head(
-    in_features: int,
-    cfg: HeadConfig,
-    out_features: int,
-) -> nn.Sequential:
-    """
-    Build an MLP from a HeadConfig.
-
-    Structure per hidden layer:
-        Linear(prev, units)
-        [LayerNorm(units)]   ← only when layer_norm=True
-        ReLU()
-
-    Followed by a final Linear(last_units, out_features) with no activation
-    (Q-values are unbounded).
-    """
-    layers: list[nn.Module] = []
-    prev = in_features
-    for layer_cfg in cfg.layers:
-        layers.append(nn.Linear(prev, layer_cfg.units))
-        if layer_cfg.layer_norm:
-            layers.append(nn.LayerNorm(layer_cfg.units))
-        layers.append(nn.ReLU())
-        prev = layer_cfg.units
-    layers.append(nn.Linear(prev, out_features))
-    return nn.Sequential(*layers)
+from jass.networks.helper import build_head
 
 
 class QNetwork(nn.Module):
@@ -79,8 +52,8 @@ class QNetwork(nn.Module):
     def __init__(self, cfg: QNetworkConfig):
         super().__init__()
 
-        self.trump = _build_head(37, cfg.trump, 5)
-        self.card = _build_head(1681, cfg.card, 36)
+        self.trump = build_head(37, cfg.trump, 5)
+        self.card = build_head(1681, cfg.card, 36)
 
     def forward(self, obs: torch.Tensor, phase: Phase) -> torch.Tensor:
         """

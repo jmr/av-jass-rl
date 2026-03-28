@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, Field
@@ -34,7 +32,32 @@ class DQNAgentConfig(BaseModel):
     min_buffer_size_trump: int = 100  # minimum buffer fill before trump learning starts
 
 
+class PPOAgentConfig(BaseModel):
+    """Hyperparameters for the PPO agent."""
+
+    type: Literal["ppo"] = "ppo"
+
+    # Discount and GAE
+    gamma: float = 0.99
+    gae_lambda: float = 0.95
+
+    # PPO clipping and loss coefficients
+    clip_epsilon: float = 0.2
+    entropy_coef: float = 0.01
+    value_coef: float = 0.5
+    n_epochs: int = 4  # PPO reuse epochs per rollout
+    mini_batch_size: int = 256
+
+    # Rollout collection: number of *live-player* transitions before each update
+    rollout_steps: int = 2048
+
+    # Optimiser (separate LRs allow critic to learn faster)
+    lr_actor: float = 3e-4
+    lr_critic: float = 3e-4
+    max_grad_norm: float = 0.5
+
+
 AgentConfig = Annotated[
-    Union[DQNAgentConfig],
+    Union[DQNAgentConfig, PPOAgentConfig],
     Field(discriminator="type"),
 ]

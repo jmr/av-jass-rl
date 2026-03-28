@@ -6,12 +6,18 @@ correct training loop based on cfg.agent.type.
 """
 
 import argparse
+import os
+import random
 import sys
 from pathlib import Path
+
+import numpy as np
+import torch
 import yaml
-from jass.training.train_dqn import train as train_dqn
 
 from jass.config.base import Config
+from jass.training.train_dqn import train as train_dqn
+from jass.training.train_ppo import train as train_ppo
 
 
 def main():
@@ -30,9 +36,20 @@ def main():
 
     cfg = Config.model_validate(raw)
 
+    seed = cfg.training.seed
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    torch.use_deterministic_algorithms(True)
+    os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+
     # Dispatch to the correct training loop
     if cfg.agent.type == "dqn":
         train_dqn(cfg)
+    elif cfg.agent.type == "ppo":
+        train_ppo(cfg)
     else:
         sys.exit(f"[train] Unknown agent type: {cfg.agent.type!r}")
 
