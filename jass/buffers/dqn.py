@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from typing import Union
 
 from jass.config.replay_buffer import PERBufferConfig, UniformBufferConfig

@@ -34,6 +34,29 @@ class JassEngine:
         self.winner_idxs = []
         self.schieben = False  # True if trump was determined via Schieben
 
+    def clone(self) -> "JassEngine":
+        """
+        Fast clone of the engine state for MCTS simulation.
+
+        Card objects are shared across the original and the clone — this is
+        safe because cards are never mutated in place (play_card only removes
+        them from hand lists).
+        """
+        c = object.__new__(JassEngine)
+        c.card_collections = self.card_collections  # shared, never mutated
+        c.nb_cards = self.nb_cards
+        c.hands = [list(h) for h in self.hands]
+        c.history = [list(trick) for trick in self.history]
+        c.current_trick = list(self.current_trick)
+        c.void_suits = self.void_suits.clone()  # tensor: must clone
+        c.trump = self.trump
+        c.current_player = self.current_player
+        c.team_scores = list(self.team_scores)
+        c.trump_chooser = self.trump_chooser
+        c.winner_idxs = list(self.winner_idxs)
+        c.schieben = self.schieben
+        return c
+
     def distribute_cards(self):
         """Distribute the cards by randomly shuffling the collection and selecting the hands by slice of 9"""
         deck = self.card_collections.copy()

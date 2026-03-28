@@ -7,6 +7,7 @@ class TrainingConfig(BaseModel):
     """Self-play training loop parameters (agent-type agnostic)."""
 
     device: Literal["cpu", "cuda", "mps"] = "cpu"
+    seed: int = 42
 
     episodes: int = 10_000_000
     opponent_pool: int = 20  # number of past snapshots to keep in pool
