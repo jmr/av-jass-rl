@@ -1,0 +1,433 @@
+"""
+jass/agents/pimc.py — Perfect Information Monte Carlo (PIMC) for Jass.
+
+Two public building blocks
+──────────────────────────
+sample_world(engine, player_idx)
+    Clones the engine and fills the three unknown hands with a random but
+    constraint-consistent assignment from the remaining card pool.
+
+PIMCAgent
+    Agent implementation (compatible with the evaluation Agent interface).
+    Holds a reference to the JassEnv it plays in so it can read the full
+    engine state beyond what the obs tensor encodes.
+
+    Card play  : sample K worlds → run MCTS on each in parallel → average Q-values → argmax
+    Trump      : sample K worlds per option → random rollouts in parallel → argmax
+
+Parallelism
+───────────
+    The K worlds per decision are independent — each is dispatched to a worker
+    process via concurrent.futures.ProcessPoolExecutor.  Worker functions are
+    module-level (required for pickling on all platforms).
+
+MCTS details
+────────────
+    Selection  : UCB1  Q + c·√(ln N_parent / N_child)
+    Expansion  : one untried action per simulation, chosen at random
+    Rollout    : uniform-random play to terminal
+    Value      : (team_scores[0] − team_scores[1]) / 157  ∈ [−1, +1]
+    Backprop   : every node on the path from root to expanded leaf
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from concurrent.futures import ProcessPoolExecutor
+from typing import TYPE_CHECKING
+
+import torch
+
+from jass.constant import Color, Phase
+from jass.environment.engine import JassEngine
+from jass.environment.trump_heuristic import best_trump_suit
+
+if TYPE_CHECKING:
+    # Only for type hints — importing at runtime creates a cycle:
+    # pimc → evaluation_agents → pimc
+    from jass.environment.env import JassEnv
+
+SCHIEBEN = 4
+
+
+# ---------------------------------------------------------------------------
+# World sampling
+# ---------------------------------------------------------------------------
+
+def sample_world(engine: JassEngine, player_idx: int) -> JassEngine:
+    """
+    Return a cloned JassEngine with plausible hands for the three unknown players.
+
+    Constraints respected
+        1. Card pool = full deck - player_idx's hand - all played cards.
+        2. Each unknown player receives exactly as many cards as they currently hold.
+        3. Void-suit flags (engine.void_suits) are respected: a player known to be
+           void in a suit is never assigned a card of that suit.
+
+    Assignment order
+        Most-constrained player first (fewest void-valid cards relative to hand
+        size needed) to avoid over-allocating constrained cards to unconstrained
+        players.
+
+    Falls back to an unconstrained fill if constraints cannot be fully satisfied
+    (can happen late in a game when a player is void in multiple suits).
+    """
+    known_hand: set = set(engine.hands[player_idx])
+    played: set = {card for trick in engine.history for _, card in trick}
+    played |= {card for _, card in engine.current_trick}
+
+    pool: list = [
+        c for c in engine.card_collections
+        if c not in known_hand and c not in played
+    ]
+    random.shuffle(pool)
+
+    # build the number of cards remaining on each other player's hand, and the list of cards they could still hold
+    other_players = [p for p in range(4) if p != player_idx]
+    sizes = {p: len(engine.hands[p]) for p in other_players}
+
+
+    # Most constrained first: sort by (allowed cards − cards needed)
+    # the player with the smallest margin is most likely to run out of valid cards 
+    # if we assign too many to others, so we assign them first to give them the best chance of a consistent deal.
+    ordered = sorted(other_players, key=lambda p: len([c for c in pool if engine.void_suits[p, c.color.value] == 0]) - sizes[p])
+
+    remaining = list(pool)
+    assigned: dict[int, list] = {}
+
+    for p in ordered:
+        size = sizes[p]
+        # Get the cards that are still in the pool and consistent with void suits for this player.
+        valid = [c for c in remaining if engine.void_suits[p, c.color.value] == 0]
+
+        if len(valid) >= size:
+            # Enough valid cards remain to fill this player's hand. Choose from them only.
+            chosen = valid[:size]
+        else:
+            # Late-game: not enough constraint-valid cards remain in the pool.
+            # Fill the shortfall with any remaining cards — one inconsistent world
+            # has negligible impact when averaging over K samples.
+            extra = [c for c in remaining if c not in valid][: size - len(valid)]
+            chosen = valid + extra
+
+        assigned[p] = chosen
+        for c in chosen:
+            remaining.remove(c)
+
+    world = engine.clone()
+    # Reassigned the cards for that simulation.
+    for p, cards in assigned.items():
+        world.hands[p] = cards
+    return world
+
+
+# ---------------------------------------------------------------------------
+# MCTS primitives
+# ---------------------------------------------------------------------------
+
+class _MCTSNode:
+    __slots__ = ("visits", "value", "children", "untried")
+
+    def __init__(self, untried_actions: list):
+        self.visits: int   = 0
+        self.value:  float = 0.0
+        self.children: dict = {}
+        self.untried: list  = list(untried_actions)
+
+    def q(self) -> float:
+        return self.value / self.visits if self.visits else 0.0
+
+    def ucb1(self, parent_visits: int, c: float) -> float:
+        if not self.visits:
+            return float("inf")
+        return self.q() + c * math.sqrt(math.log(parent_visits) / self.visits)
+
+    def best_child(self, parent_visits: int, c: float) -> tuple:
+        return max(
+            self.children.items(),
+            key=lambda kv: kv[1].ucb1(parent_visits, c),
+        )
+
+
+def _apply_card(engine: JassEngine, card) -> None:
+    engine.play_card(engine.current_player, card)
+    if len(engine.current_trick) == 4:
+        engine.resolve_trick()
+
+
+def _is_terminal(engine: JassEngine) -> bool:
+    return len(engine.history) == 9
+
+
+def _rollout_value(engine: JassEngine) -> float:
+    """Random play to terminal. Returns (scores[0] − scores[1]) / 157."""
+    sim = engine.clone()
+    while not _is_terminal(sim):
+        _apply_card(sim, random.choice(sim.get_valid_moves(sim.current_player)))
+    return (sim.team_scores[0] - sim.team_scores[1]) / 157.0
+
+
+def _run_mcts(engine: JassEngine, n_sims: int, c: float) -> _MCTSNode:
+    """
+    Run n_sims MCTS simulations on one fully-observed world.
+    Returns the root node; caller reads Q-values from root.children.
+
+    Each simulation follows four phases: Selection → Expansion → Rollout → Backprop.
+    The tree is built incrementally: each simulation adds at most one new node.
+    """
+    # The root represents the current decision point.
+    # untried = valid moves not yet turned into child nodes.
+    root = _MCTSNode(engine.get_valid_moves(engine.current_player))
+
+    for _ in range(n_sims):
+        # Start every simulation from the root with a fresh copy of the world.
+        # 'node' is our position in the TREE; 'sim' is the matching game state.
+        node = root
+        sim  = engine.clone()
+
+        # 'path' tracks every node visited this simulation so we can
+        # backpropagate the final value back up to the root.
+        path = [root]
+
+        # ── SELECTION ──────────────────────────────────────────────────────
+        # Walk down the tree, always picking the child with the highest UCB1
+        # score, until we reach a node that still has untried actions (a leaf
+        # in the current tree) or a terminal game state.
+        #
+        # Condition breakdown:
+        #   not node.untried  → every valid move from this node has been tried
+        #   node.children     → the node is not a dead-end (has at least one child)
+        #   not _is_terminal  → the game is still going
+        while not node.untried and node.children and not _is_terminal(sim):
+            # Balances exploitation (high Q) and exploration (rarely visited).
+            card, node = node.best_child(node.visits, c)
+            # Advance the game simulation by playing the selected card.
+            _apply_card(sim, card)
+            path.append(node)
+
+        # ── EXPANSION ──────────────────────────────────────────────────────
+        # If the current node still has untried actions, add one new child.
+        # We only expand one node per simulation (standard MCTS).
+        if node.untried and not _is_terminal(sim):
+            # Pick a random untried action.
+            card = node.untried.pop(random.randrange(len(node.untried)))
+            _apply_card(sim, card)
+
+            # The new child's untried list = valid moves from the new state.
+            # If the game just ended, there are no further moves.
+            new_valid = (
+                sim.get_valid_moves(sim.current_player)
+                if not _is_terminal(sim) else []
+            )
+            child = _MCTSNode(new_valid)
+            # Register the new child in the parent's children dict keyed by card.
+            node.children[card] = child
+            path.append(child)
+
+        # ── ROLLOUT ────────────────────────────────────────────────────────
+        # From the newly expanded node, simulate the rest of the game with
+        # uniform-random play to get a noisy but unbiased value estimate.
+        # Returns (team0_score − team1_score) / 157  ∈ [−1, +1].
+        # In AlphaZero this is replaced by a learned value network.
+        value = _rollout_value(sim)
+
+        # ── BACKPROPAGATION ────────────────────────────────────────────────
+        # Propagate the outcome back through every node visited this simulation.
+        # Each node accumulates visits and total value; Q = value / visits.
+        for n in path:
+            n.visits += 1
+            n.value  += value
+
+    return root
+
+
+# ---------------------------------------------------------------------------
+# Module-level worker functions (required for pickling by multiprocessing)
+# ---------------------------------------------------------------------------
+
+def _card_worker(args: tuple) -> dict[str, float]:
+    """
+    Run MCTS on one sampled world for card play.
+    Returns {card_idx_str: q_value} for all visited children.
+    Card index is passed as string key to avoid Card pickling issues.
+    """
+    world, n_sims, c = args
+    root = _run_mcts(world, n_sims, c)
+    return {
+        world.card_to_idx(card): child.q()
+        for card, child in root.children.items()
+        if child.visits > 0
+    }
+
+
+def _trump_worker(args: tuple) -> float:
+    """
+    Run MCTS on one sampled world for trump evaluation.
+    Trump has already been committed in the world before this is called,
+    so the world is already in card-play phase — _run_mcts works directly on it.
+    Returns the root Q-value: (team0 − team1) / 157 averaged over all simulations.
+    """
+    world, n_sims, c = args
+    root = _run_mcts(world, n_sims, c)
+    return root.q()
+
+
+# ---------------------------------------------------------------------------
+# PIMC agent
+# ---------------------------------------------------------------------------
+
+class PIMC:
+    """
+    Perfect Information Monte Carlo agent for Jass.
+
+    Card play
+        Samples K worlds, dispatches each to a worker process for MCTS,
+        averages Q-values across worlds, returns argmax over valid actions.
+
+    Trump selection
+        For each valid trump option samples K worlds, commits that trump in each,
+        then dispatches all worlds to MCTS workers in one parallel batch.
+        Returns the option with the highest average root Q-value.
+        The same n_sims and c as card play are used — trump and card decisions
+        are evaluated with the same search budget.
+
+    Args:
+        env      : JassEnv the agent plays in (injected by run_tournament).
+        K        : Worlds sampled per decision.
+        n_sims   : MCTS simulations per world.
+        c        : UCB1 exploration constant.
+        n_workers: Worker processes (defaults to cpu_count).
+    """
+
+    def __init__(
+        self,
+        env: JassEnv =None,
+        K:         int   = 20,
+        n_sims:    int   = 50,
+        c:         float = 1.41,
+        n_workers: int | None = None,
+    ):
+        self.env       = env
+        self.K         = K
+        self.n_sims    = n_sims
+        self.c         = c
+        self.n_workers = n_workers
+        self._pool: ProcessPoolExecutor | None = None
+
+    def _get_pool(self) -> ProcessPoolExecutor:
+        if self._pool is None:
+            self._pool = ProcessPoolExecutor(max_workers=self.n_workers)
+        return self._pool
+
+    def close(self):
+        """Shut down the worker pool. Call when done to free resources."""
+        if self._pool is not None:
+            self._pool.shutdown(wait=True)
+            self._pool = None
+
+    # ------------------------------------------------------------------
+    # Card play
+    # ------------------------------------------------------------------
+
+    def card_action(
+        self,
+        engine: JassEngine,
+        player: int,
+        action_mask: torch.Tensor,
+    ) -> int:
+        worlds = [sample_world(engine, player) for _ in range(self.K)]
+        tasks  = [(w, self.n_sims, self.c) for w in worlds]
+
+        results = list(self._get_pool().map(_card_worker, tasks))
+
+        action_value: dict[int, float] = {}
+        action_count: dict[int, int]   = {}
+        for result in results:
+            for idx, q in result.items():
+                action_value[idx] = action_value.get(idx, 0.0) + q
+                action_count[idx] = action_count.get(idx, 0)   + 1
+
+        valid = action_mask.nonzero(as_tuple=True)[0].tolist()
+        return max(
+            valid,
+            key=lambda i: action_value.get(i, 0.0) / max(action_count.get(i, 1), 1),
+        )
+
+    # ------------------------------------------------------------------
+    # Trump selection
+    # ------------------------------------------------------------------
+
+    def trump_action(
+        self,
+        engine: JassEngine,
+        player: int,
+        action_mask: torch.Tensor,
+        phase: Phase,
+    ) -> int:
+        valid = action_mask.nonzero(as_tuple=True)[0].tolist()
+
+        # SCHIEBEN gets 4×K worlds so each of the 4 randomly-sampled colors
+        # receives ~K evaluations on average — the same budget as each direct
+        # trump option.  Without this, SCHIEBEN's estimate has 4× the variance
+        # of any direct option and would be systematically underchosen.
+        def n_worlds(action: int) -> int:
+            return self.K * 4 if action == SCHIEBEN else self.K
+
+        # Build all worlds upfront and flatten into one parallel batch
+        action_worlds: list[tuple[int, JassEngine]] = []
+        for action in valid:
+            for _ in range(n_worlds(action)):
+                world = sample_world(engine, player)
+                self._set_trump_for_rollout(world, action, phase)
+                action_worlds.append((action, world))
+
+        tasks  = [(w, self.n_sims, self.c) for _, w in action_worlds]
+        values = list(self._get_pool().map(_trump_worker, tasks))
+
+        # Aggregate per action; divide by actual count (not self.K) because
+        # SCHIEBEN has a different world count than direct options.
+        totals: dict[int, float] = {a: 0.0 for a in valid}
+        counts: dict[int, int]   = {a: 0   for a in valid}
+        for (action, _), v in zip(action_worlds, values):
+            totals[action] += v
+            counts[action] += 1
+
+        return max(valid, key=lambda a: totals[a] / counts[a])
+
+    def _set_trump_for_rollout(
+        self,
+        world: JassEngine,
+        action: int,
+        phase: Phase,
+    ) -> None:
+        # first_player is always the original chooser — they lead the first trick
+        # even when Schieben occurred (official Jass rule).
+        first_player = self.env.first_player
+
+        if action == SCHIEBEN:
+            # The chooser passes; the partner ((chooser+2)%4) will commit to a suit.
+            # We approximate the partner's choice with a random suit because
+            # simulating their optimal decision would require a second level of rollouts.
+            # trump_chooser = partner, matching how env._commit_trump works in phase 0B.
+            partner = (self.env.trump_chooser + 2) % 4
+            # Use the trump heuristic to approximate the partner's choice —
+            # they pick the suit with the highest power score in their hand.
+            trump_idx = best_trump_suit(world.hand_to_tensor(partner))
+            world.set_trump(
+                Color(trump_idx),
+                first_player=first_player,
+                trump_chooser=partner,
+                schieben=True,
+            )
+        else:
+            # Direct suit commitment.
+            # trump_chooser = self.env.current_player (who is actually committing),
+            # matching the fix in env._commit_trump.
+            # schieben=True only when this is the forced phase-0B choice.
+            world.set_trump(
+                Color(action),
+                first_player=first_player,
+                trump_chooser=self.env.current_player,
+                schieben=(phase == Phase.TRUMP_0B),
+            )

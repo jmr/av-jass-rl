@@ -41,7 +41,7 @@ HEIGHT_LABELS = {
 }
 
 
-@dataclass
+@dataclass(frozen=True)
 class Card:
     height: Height
     color: Color

@@ -10,7 +10,7 @@ from pydantic import BaseModel, model_validator
 class TeamConfig(BaseModel):
     """Configuration for one side of the tournament."""
 
-    type: Literal["random", "rule_based", "dqn"] = "random"
+    type: Literal["random", "rule_based", "dqn", "pimc"] = "random"
 
     # Required when type == "dqn"; ignored otherwise.
     checkpoint: str | None = None
@@ -29,12 +29,12 @@ class TeamConfig(BaseModel):
 class TournamentConfig(BaseModel):
     """Root configuration for a tournament run."""
 
-    team0: TeamConfig   # agent under evaluation (seats 0 & 2)
-    team1: TeamConfig   # opponent (seats 1 & 3)
+    team0: TeamConfig  # agent under evaluation (seats 0 & 2)
+    team1: TeamConfig  # opponent (seats 1 & 3)
 
-    games:  int = 1_000
+    games: int = 1_000
     device: Literal["cpu", "cuda", "mps"] = "cpu"
-    seed:   int = 42
+    seed: int = 42
 
     # When set, results are saved to <save_dir>/<team0>_vs_<team1>.json
     save_dir: str | None = None

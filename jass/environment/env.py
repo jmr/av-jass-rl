@@ -260,11 +260,15 @@ class JassEnv(gym.Env):
         occurred and a different player (the partner) picked the suit. This is the
         official Jass rule: the person who pushed is still first to play, which is
         what makes Schieben a strategic risk rather than a costless pass.
+
+        trump_chooser is self.current_player — the player who actually commits to
+        the suit.  In phase 0A this equals self.trump_chooser (original chooser).
+        In phase 0B it is the partner ((trump_chooser + 2) % 4).
         """
         self.engine.set_trump(
             trump,
             first_player=self.first_player,
-            trump_chooser=self.trump_chooser,
+            trump_chooser=self.current_player,
             schieben=schieben,
         )
         self.current_player = self.first_player

@@ -86,61 +86,90 @@ class TestTrumpSelection:
 
     def test_picks_suit_with_jack(self):
         # Jack + 2 others in Spades = 3 cards → qualifies; Heart has no Jack/Nine
-        hand = [Card(Height.JACK, Color.SPADE), Card(Height.ACE, Color.SPADE),
-                Card(Height.SIX, Color.SPADE), Card(Height.ACE, Color.HEART)]
+        hand = [
+            Card(Height.JACK, Color.SPADE),
+            Card(Height.ACE, Color.SPADE),
+            Card(Height.SIX, Color.SPADE),
+            Card(Height.ACE, Color.HEART),
+        ]
         assert self._action(hand) == Color.SPADE
 
     def test_jack_plus_nine_beats_jack_alone(self):
         # Hearts: Jack + Nine + 2 others = 4 cards (qualifies via Nine rule too)
         # Spades: Jack + 2 others = 3 cards (qualifies via Jack rule)
         # Hearts scores higher (Jack=7 + Nine=5 > Jack=7 alone) → picks Hearts
-        hand = [Card(Height.JACK, Color.HEART), Card(Height.NINE, Color.HEART),
-                Card(Height.ACE, Color.HEART), Card(Height.SIX, Color.HEART),
-                Card(Height.JACK, Color.SPADE), Card(Height.ACE, Color.SPADE),
-                Card(Height.SIX, Color.SPADE)]
+        hand = [
+            Card(Height.JACK, Color.HEART),
+            Card(Height.NINE, Color.HEART),
+            Card(Height.ACE, Color.HEART),
+            Card(Height.SIX, Color.HEART),
+            Card(Height.JACK, Color.SPADE),
+            Card(Height.ACE, Color.SPADE),
+            Card(Height.SIX, Color.SPADE),
+        ]
         assert self._action(hand) == Color.HEART
 
     # --- Schieben: need Jack + ≥3 cards OR Nine + ≥4 cards in any suit ---
 
     def test_schiebs_when_jack_but_only_two_cards_in_suit(self):
         # Jack of Spades + 1 other Spade = 2 total → need 3, so Schieben
-        hand = [Card(Height.JACK, Color.SPADE), Card(Height.SIX, Color.SPADE),
-                Card(Height.ACE, Color.HEART), Card(Height.KING, Color.CLUB)]
-        obs  = torch.cat([make_hand_obs(hand), torch.tensor([0.0])])
+        hand = [
+            Card(Height.JACK, Color.SPADE),
+            Card(Height.SIX, Color.SPADE),
+            Card(Height.ACE, Color.HEART),
+            Card(Height.KING, Color.CLUB),
+        ]
+        obs = torch.cat([make_hand_obs(hand), torch.tensor([0.0])])
         assert self.agent.select_action(obs, torch.ones(5)) == SCHIEBEN
 
     def test_does_not_schieb_when_jack_with_three_cards(self):
         # Jack + 2 others in same suit = 3 total → strong enough
-        hand = [Card(Height.JACK, Color.SPADE), Card(Height.ACE, Color.SPADE),
-                Card(Height.SIX, Color.SPADE), Card(Height.KING, Color.HEART)]
-        obs  = torch.cat([make_hand_obs(hand), torch.tensor([0.0])])
+        hand = [
+            Card(Height.JACK, Color.SPADE),
+            Card(Height.ACE, Color.SPADE),
+            Card(Height.SIX, Color.SPADE),
+            Card(Height.KING, Color.HEART),
+        ]
+        obs = torch.cat([make_hand_obs(hand), torch.tensor([0.0])])
         assert self.agent.select_action(obs, torch.ones(5)) != SCHIEBEN
 
     def test_schiebs_when_nine_but_only_three_cards_in_suit(self):
         # Nine + 2 others = 3 total → need 4 with Nine, so Schieben
-        hand = [Card(Height.NINE, Color.HEART), Card(Height.ACE, Color.HEART),
-                Card(Height.SIX, Color.HEART), Card(Height.KING, Color.CLUB)]
-        obs  = torch.cat([make_hand_obs(hand), torch.tensor([0.0])])
+        hand = [
+            Card(Height.NINE, Color.HEART),
+            Card(Height.ACE, Color.HEART),
+            Card(Height.SIX, Color.HEART),
+            Card(Height.KING, Color.CLUB),
+        ]
+        obs = torch.cat([make_hand_obs(hand), torch.tensor([0.0])])
         assert self.agent.select_action(obs, torch.ones(5)) == SCHIEBEN
 
     def test_does_not_schieb_when_nine_with_four_cards(self):
         # Nine + 3 others in same suit = 4 total → strong enough
-        hand = [Card(Height.NINE, Color.HEART), Card(Height.ACE, Color.HEART),
-                Card(Height.KING, Color.HEART), Card(Height.SIX, Color.HEART)]
-        obs  = torch.cat([make_hand_obs(hand), torch.tensor([0.0])])
+        hand = [
+            Card(Height.NINE, Color.HEART),
+            Card(Height.ACE, Color.HEART),
+            Card(Height.KING, Color.HEART),
+            Card(Height.SIX, Color.HEART),
+        ]
+        obs = torch.cat([make_hand_obs(hand), torch.tensor([0.0])])
         assert self.agent.select_action(obs, torch.ones(5)) != SCHIEBEN
 
     def test_schiebs_with_no_jack_or_nine(self):
         # No Jack or Nine anywhere → always Schieben
-        hand = [Card(Height.ACE, Color.SPADE), Card(Height.KING, Color.HEART),
-                Card(Height.QUEEN, Color.CLUB), Card(Height.TEN, Color.DIAMOND)]
-        obs  = torch.cat([make_hand_obs(hand), torch.tensor([0.0])])
+        hand = [
+            Card(Height.ACE, Color.SPADE),
+            Card(Height.KING, Color.HEART),
+            Card(Height.QUEEN, Color.CLUB),
+            Card(Height.TEN, Color.DIAMOND),
+        ]
+        obs = torch.cat([make_hand_obs(hand), torch.tensor([0.0])])
         assert self.agent.select_action(obs, torch.ones(5)) == SCHIEBEN
 
     def test_cannot_schieb_in_phase_0b(self):
         # mask[4] = 0 in phase 0b → Schieben never returned even on a weak hand
         hand = [Card(Height.SIX, Color.SPADE), Card(Height.SEVEN, Color.HEART)]
-        obs  = torch.cat([make_hand_obs(hand), torch.tensor([1.0])])
+        obs = torch.cat([make_hand_obs(hand), torch.tensor([1.0])])
         mask = torch.ones(5)
         mask[4] = 0.0
         assert self.agent.select_action(obs, mask) != SCHIEBEN
