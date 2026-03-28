@@ -3,6 +3,7 @@
 
 training:
   device: cpu   # cpu | cuda | mps
+  seed: 42
   episodes: 1000000
   opponent_pool: 20
   opponent_update: 500

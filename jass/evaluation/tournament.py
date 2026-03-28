@@ -21,7 +21,7 @@ import torch
 from tqdm import tqdm
 
 from jass.config.tournament import TournamentConfig
-from jass.evaluation.evaluation_agents import Agent, DQNPlayer, RandomAgent
+from jass.evaluation.evaluation_agents import Agent, DQNPlayer, PIMCAgent, RandomAgent
 from jass.evaluation.rule_based_agent import RuleBasedAgent
 from jass.constant import Phase
 from jass.environment.env import JassEnv, SCHIEBEN
@@ -52,8 +52,10 @@ def build_agent(
         return DQNPlayer.load_dqn_player(
             checkpoint, config, device or torch.device("cpu")
         )
+    if agent_type == "pimc":
+        return PIMCAgent()
     raise ValueError(
-        f"Unknown agent type: {agent_type!r}. Choose random | rule_based | dqn."
+        f"Unknown agent type: {agent_type!r}. Choose random | rule_based | dqn | pimc."
     )
 
 
@@ -79,6 +81,11 @@ def run_tournament(
     seat_agents = {0: team0_agent, 1: team1_agent, 2: team0_agent, 3: team1_agent}
     env = JassEnv()
 
+    # PIMC agents need a reference to the env to read the full engine state
+    for agent in (team0_agent, team1_agent):
+        if isinstance(agent, PIMCAgent):
+            agent.set_env(env)
+
     wins = 0
     score_diffs = []
     team0_pts = []
@@ -100,7 +107,7 @@ def run_tournament(
                 and action == SCHIEBEN
                 and current in (0, 2)
             ):
-                # If we have a schieben in the team of interest, 
+                # If we have a schieben in the team of interest,
                 # count it for the final stats.
                 did_schieb = True
 
@@ -123,6 +130,7 @@ def run_tournament(
         "team0": team0_label,
         "team1": team1_label,
     }
+
 
 def main():
     if len(sys.argv) != 2:

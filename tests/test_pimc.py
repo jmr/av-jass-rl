@@ -51,6 +51,7 @@ from jass.evaluation.evaluation_agents import PIMCAgent
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def make_engine(trump: Color = Color.SPADE) -> JassEngine:
     """Engine with trump set, cards distributed, ready to play."""
     e = JassEngine()
@@ -59,7 +60,9 @@ def make_engine(trump: Color = Color.SPADE) -> JassEngine:
     return e
 
 
-def make_engine_mid_game(trump: Color = Color.HEART, tricks_played: int = 4) -> JassEngine:
+def make_engine_mid_game(
+    trump: Color = Color.HEART, tricks_played: int = 4
+) -> JassEngine:
     """Engine several tricks into a game so hands are partially depleted."""
     e = JassEngine()
     e.distribute_cards()
@@ -79,6 +82,7 @@ def all_cards_in_hands(engine: JassEngine) -> list:
 # ---------------------------------------------------------------------------
 # sample_world
 # ---------------------------------------------------------------------------
+
 
 class TestSampleWorld:
     def test_hand_sizes_preserved(self):
@@ -100,7 +104,9 @@ class TestSampleWorld:
         engine = make_engine()
         world = sample_world(engine, player_idx=0)
         all_cards = all_cards_in_hands(world)
-        assert len(all_cards) == len(set(all_cards)), "Duplicate cards found across hands"
+        assert len(all_cards) == len(set(all_cards)), (
+            "Duplicate cards found across hands"
+        )
 
     def test_no_played_cards_re_dealt(self):
         engine = make_engine_mid_game(tricks_played=3)
@@ -142,6 +148,7 @@ class TestSampleWorld:
 # _MCTSNode
 # ---------------------------------------------------------------------------
 
+
 class TestMCTSNode:
     def test_q_unvisited(self):
         node = _MCTSNode([])
@@ -177,11 +184,11 @@ class TestMCTSNode:
 
         child_a = _MCTSNode([])
         child_a.visits = 9
-        child_a.value = 0.1   # low Q, rarely unvisited → low UCB1
+        child_a.value = 0.1  # low Q, rarely unvisited → low UCB1
 
         child_b = _MCTSNode([])
         child_b.visits = 1
-        child_b.value = 0.5   # decent Q + high exploration bonus → high UCB1
+        child_b.value = 0.5  # decent Q + high exploration bonus → high UCB1
 
         parent.children = {card_a: child_a, card_b: child_b}
         chosen_card, chosen_node = parent.best_child(parent.visits, c=1.41)
@@ -192,6 +199,7 @@ class TestMCTSNode:
 # ---------------------------------------------------------------------------
 # _run_mcts
 # ---------------------------------------------------------------------------
+
 
 class TestRunMCTS:
     def test_returns_root_with_children(self):
@@ -234,15 +242,15 @@ class TestRunMCTS:
         e = JassEngine()
         e.set_trump(Color.SPADE, first_player=0, trump_chooser=0)
 
-        trump_jack = Card(Height.JACK, Color.SPADE)   # Buur — strength 100, unbeatable
-        heart_six  = Card(Height.SIX,  Color.HEART)   # off-suit low
+        trump_jack = Card(Height.JACK, Color.SPADE)  # Buur — strength 100, unbeatable
+        heart_six = Card(Height.SIX, Color.HEART)  # off-suit low
 
         # Player 0 holds both candidate cards; opponents hold only off-suit cards
         # so trump_jack is guaranteed to win the trick it leads.
         e.hands[0] = [trump_jack, heart_six]
-        e.hands[1] = [Card(Height.ACE,  Color.HEART),  Card(Height.KING, Color.DIAMOND)]
-        e.hands[2] = [Card(Height.KING, Color.HEART),  Card(Height.ACE,  Color.DIAMOND)]
-        e.hands[3] = [Card(Height.NINE, Color.HEART),  Card(Height.KING, Color.CLUB)]
+        e.hands[1] = [Card(Height.ACE, Color.HEART), Card(Height.KING, Color.DIAMOND)]
+        e.hands[2] = [Card(Height.KING, Color.HEART), Card(Height.ACE, Color.DIAMOND)]
+        e.hands[3] = [Card(Height.NINE, Color.HEART), Card(Height.KING, Color.CLUB)]
 
         # Fill history with 7 fake completed tricks using the remaining 28 cards.
         # The engine never re-validates history, so we can write it directly.
@@ -270,6 +278,7 @@ class TestRunMCTS:
 # PIMCAgent integration (single-process, K=3 for speed)
 # ---------------------------------------------------------------------------
 
+
 class TestPIMCAgentCardAction:
     def test_returns_valid_action(self):
         env = JassEnv()
@@ -277,6 +286,7 @@ class TestPIMCAgentCardAction:
 
         # Fast forward to CARD phase
         from jass.constant import Phase
+
         while info["phase"] != Phase.CARD:
             mask = info["action_mask"]
             action = mask.nonzero(as_tuple=True)[0][0].item()

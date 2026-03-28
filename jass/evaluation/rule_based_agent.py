@@ -31,7 +31,7 @@ Trump observation layout (37 dims):
 
 import torch
 from jass.constant import Height, SCORING_NORMAL, SCORING_TRUMP
-from jass.environment.env import SCHIEBEN
+from jass.environment.trump_heuristic import select_trump
 from jass.evaluation.evaluation_agents import Agent
 
 # Minimum card strength to be considered a "high trump" worth leading with.
@@ -41,27 +41,6 @@ _HIGH_TRUMP_STRENGTH = 90
 # Point threshold above which a led card is worth stealing with trump.
 # Ace=11, Ten=10 qualify. King=4 does not.
 _HIGH_VALUE_THRESHOLD = 10
-
-# Standard Jass rule of thumb for Schieben:
-# A hand is strong enough to commit to trump if ANY suit satisfies:
-#   - has the Jack AND at least 3 cards total in that suit, OR
-#   - has the Nine AND at least 4 cards total in that suit.
-# If no suit meets either condition, pass to the partner (Schieben).
-_MIN_CARDS_WITH_JACK = 3
-_MIN_CARDS_WITH_NINE = 4
-
-# Heuristic weights for trump suit selection.
-_TRUMP_POWER = {
-    Height.JACK: 7.0,
-    Height.NINE: 5.0,
-    Height.ACE: 4.0,
-    Height.KING: 2.0,
-    Height.QUEEN: 1.0,
-    Height.TEN: 0.8,
-    Height.EIGHT: 0.5,
-    Height.SEVEN: 0.5,
-    Height.SIX: 0.5,
-}
 
 
 class RuleBasedAgent(Agent):
@@ -83,49 +62,7 @@ class RuleBasedAgent(Agent):
     # ------------------------------------------------------------------
 
     def _select_trump(self, obs: torch.Tensor, action_mask: torch.Tensor) -> int:
-        """
-        Choose the best trump suit (0-3), or Schieben (4) if the hand is weak.
-
-        Schieben is only considered in phase 0a (action_mask[4] == 1).
-        If the best suit scores below _SCHIEBEN_THRESHOLD (i.e. no Jack and no Nine
-        in any suit), pass to the partner who may have a stronger hand.
-        """
-        hand_vec = obs[:36]
-
-        can_schieben = action_mask[4].item() == 1.0
-        if can_schieben and not self._has_playable_trump(hand_vec):
-            return SCHIEBEN
-        
-        best_suit = 0
-        best_score = -1.0
-        for suit in range(4):
-            score = sum(
-                _TRUMP_POWER[Height(h)] for h in range(9) if hand_vec[suit * 9 + h]
-            )
-            if score > best_score:
-                best_score = score
-                best_suit = suit
-        return best_suit
-
-    @staticmethod
-    def _has_playable_trump(hand_vec: torch.Tensor) -> bool:
-        """
-        Return True if any suit is strong enough to commit to as trump.
-
-        A suit qualifies if:
-          - it contains the Jack AND at least _MIN_CARDS_WITH_JACK cards total, OR
-          - it contains the Nine AND at least _MIN_CARDS_WITH_NINE cards total.
-        """
-        for suit in range(4):
-            cards = [h for h in range(9) if hand_vec[suit * 9 + h]]
-            n = len(cards)
-            has_jack = Height.JACK in [Height(h) for h in cards]
-            has_nine = Height.NINE in [Height(h) for h in cards]
-            if (has_jack and n >= _MIN_CARDS_WITH_JACK) or (
-                has_nine and n >= _MIN_CARDS_WITH_NINE
-            ):
-                return True
-        return False
+        return select_trump(obs[:36], action_mask)
 
     # ------------------------------------------------------------------
     # Card play
@@ -165,9 +102,7 @@ class RuleBasedAgent(Agent):
 
         # ---- FOLLOWING ----
         # Partner = rel_player 2; check if they are currently winning the trick.
-        partner_winning = (
-            self._trick_winner(trick_cards, trump_color, lead_color) == 2
-        )
+        partner_winning = self._trick_winner(trick_cards, trump_color, lead_color) == 2
 
         if lead_color == trump_color:
             return self._follow_trump(valid_indices, trumps, trump_color)
@@ -235,8 +170,9 @@ class RuleBasedAgent(Agent):
                 best_player, best_card = rel_player, card_idx
             elif card_color == best_color:
                 # Same suit: higher strength wins
-                if RuleBasedAgent._card_strength(card_idx, trump_color) > \
-                        RuleBasedAgent._card_strength(best_card, trump_color):
+                if RuleBasedAgent._card_strength(
+                    card_idx, trump_color
+                ) > RuleBasedAgent._card_strength(best_card, trump_color):
                     best_player, best_card = rel_player, card_idx
             # else: off-suit non-trump → cannot beat current winner
         return best_player

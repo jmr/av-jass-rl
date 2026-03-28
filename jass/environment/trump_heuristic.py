@@ -21,15 +21,15 @@ from jass.constant import Height
 # ---------------------------------------------------------------------------
 
 _TRUMP_POWER = {
-    Height.JACK:  7.0,
-    Height.NINE:  5.0,
-    Height.ACE:   4.0,
-    Height.KING:  2.0,
+    Height.JACK: 7.0,
+    Height.NINE: 5.0,
+    Height.ACE: 4.0,
+    Height.KING: 2.0,
     Height.QUEEN: 1.0,
-    Height.TEN:   0.8,
+    Height.TEN: 0.8,
     Height.EIGHT: 0.5,
     Height.SEVEN: 0.5,
-    Height.SIX:   0.5,
+    Height.SIX: 0.5,
 }
 
 # A suit needs at least this many cards alongside its Jack / Nine to qualify.
@@ -43,6 +43,7 @@ SCHIEBEN = 4
 # Public helpers
 # ---------------------------------------------------------------------------
 
+
 def best_trump_suit(hand_vec: torch.Tensor) -> int:
     """
     Return the color index (0-3) of the suit with the highest trump power score.
@@ -52,11 +53,7 @@ def best_trump_suit(hand_vec: torch.Tensor) -> int:
     """
     best_suit, best_score = 0, -1.0
     for suit in range(4):
-        score = sum(
-            _TRUMP_POWER[Height(h)]
-            for h in range(9)
-            if hand_vec[suit * 9 + h]
-        )
+        score = sum(_TRUMP_POWER[Height(h)] for h in range(9) if hand_vec[suit * 9 + h])
         if score > best_score:
             best_score, best_suit = score, suit
     return best_suit
