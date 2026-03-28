@@ -55,6 +55,7 @@ SCHIEBEN = 4
 # World sampling
 # ---------------------------------------------------------------------------
 
+
 def sample_world(engine: JassEngine, player_idx: int) -> JassEngine:
     """
     Return a cloned JassEngine with plausible hands for the three unknown players.
@@ -78,8 +79,7 @@ def sample_world(engine: JassEngine, player_idx: int) -> JassEngine:
     played |= {card for _, card in engine.current_trick}
 
     pool: list = [
-        c for c in engine.card_collections
-        if c not in known_hand and c not in played
+        c for c in engine.card_collections if c not in known_hand and c not in played
     ]
     random.shuffle(pool)
 
@@ -87,11 +87,16 @@ def sample_world(engine: JassEngine, player_idx: int) -> JassEngine:
     other_players = [p for p in range(4) if p != player_idx]
     sizes = {p: len(engine.hands[p]) for p in other_players}
 
-
     # Most constrained first: sort by (allowed cards − cards needed)
-    # the player with the smallest margin is most likely to run out of valid cards 
+    # the player with the smallest margin is most likely to run out of valid cards
     # if we assign too many to others, so we assign them first to give them the best chance of a consistent deal.
-    ordered = sorted(other_players, key=lambda p: len([c for c in pool if engine.void_suits[p, c.color.value] == 0]) - sizes[p])
+    ordered = sorted(
+        other_players,
+        key=lambda p: (
+            len([c for c in pool if engine.void_suits[p, c.color.value] == 0])
+            - sizes[p]
+        ),
+    )
 
     remaining = list(pool)
     assigned: dict[int, list] = {}
@@ -126,14 +131,15 @@ def sample_world(engine: JassEngine, player_idx: int) -> JassEngine:
 # MCTS primitives
 # ---------------------------------------------------------------------------
 
+
 class _MCTSNode:
     __slots__ = ("visits", "value", "children", "untried")
 
     def __init__(self, untried_actions: list):
-        self.visits: int   = 0
-        self.value:  float = 0.0
+        self.visits: int = 0
+        self.value: float = 0.0
         self.children: dict = {}
-        self.untried: list  = list(untried_actions)
+        self.untried: list = list(untried_actions)
 
     def q(self) -> float:
         return self.value / self.visits if self.visits else 0.0
@@ -184,7 +190,7 @@ def _run_mcts(engine: JassEngine, n_sims: int, c: float) -> _MCTSNode:
         # Start every simulation from the root with a fresh copy of the world.
         # 'node' is our position in the TREE; 'sim' is the matching game state.
         node = root
-        sim  = engine.clone()
+        sim = engine.clone()
 
         # 'path' tracks every node visited this simulation so we can
         # backpropagate the final value back up to the root.
@@ -217,8 +223,7 @@ def _run_mcts(engine: JassEngine, n_sims: int, c: float) -> _MCTSNode:
             # The new child's untried list = valid moves from the new state.
             # If the game just ended, there are no further moves.
             new_valid = (
-                sim.get_valid_moves(sim.current_player)
-                if not _is_terminal(sim) else []
+                sim.get_valid_moves(sim.current_player) if not _is_terminal(sim) else []
             )
             child = _MCTSNode(new_valid)
             # Register the new child in the parent's children dict keyed by card.
@@ -237,7 +242,7 @@ def _run_mcts(engine: JassEngine, n_sims: int, c: float) -> _MCTSNode:
         # Each node accumulates visits and total value; Q = value / visits.
         for n in path:
             n.visits += 1
-            n.value  += value
+            n.value += value
 
     return root
 
@@ -245,6 +250,7 @@ def _run_mcts(engine: JassEngine, n_sims: int, c: float) -> _MCTSNode:
 # ---------------------------------------------------------------------------
 # Module-level worker functions (required for pickling by multiprocessing)
 # ---------------------------------------------------------------------------
+
 
 def _card_worker(args: tuple) -> dict[str, float]:
     """
@@ -277,6 +283,7 @@ def _trump_worker(args: tuple) -> float:
 # PIMC agent
 # ---------------------------------------------------------------------------
 
+
 class PIMC:
     """
     Perfect Information Monte Carlo agent for Jass.
@@ -302,16 +309,16 @@ class PIMC:
 
     def __init__(
         self,
-        env: JassEnv =None,
-        K:         int   = 20,
-        n_sims:    int   = 50,
-        c:         float = 1.41,
+        env: JassEnv = None,
+        K: int = 20,
+        n_sims: int = 50,
+        c: float = 1.41,
         n_workers: int | None = None,
     ):
-        self.env       = env
-        self.K         = K
-        self.n_sims    = n_sims
-        self.c         = c
+        self.env = env
+        self.K = K
+        self.n_sims = n_sims
+        self.c = c
         self.n_workers = n_workers
         self._pool: ProcessPoolExecutor | None = None
 
@@ -337,16 +344,16 @@ class PIMC:
         action_mask: torch.Tensor,
     ) -> int:
         worlds = [sample_world(engine, player) for _ in range(self.K)]
-        tasks  = [(w, self.n_sims, self.c) for w in worlds]
+        tasks = [(w, self.n_sims, self.c) for w in worlds]
 
         results = list(self._get_pool().map(_card_worker, tasks))
 
         action_value: dict[int, float] = {}
-        action_count: dict[int, int]   = {}
+        action_count: dict[int, int] = {}
         for result in results:
             for idx, q in result.items():
                 action_value[idx] = action_value.get(idx, 0.0) + q
-                action_count[idx] = action_count.get(idx, 0)   + 1
+                action_count[idx] = action_count.get(idx, 0) + 1
 
         valid = action_mask.nonzero(as_tuple=True)[0].tolist()
         return max(
@@ -382,13 +389,13 @@ class PIMC:
                 self._set_trump_for_rollout(world, action, phase)
                 action_worlds.append((action, world))
 
-        tasks  = [(w, self.n_sims, self.c) for _, w in action_worlds]
+        tasks = [(w, self.n_sims, self.c) for _, w in action_worlds]
         values = list(self._get_pool().map(_trump_worker, tasks))
 
         # Aggregate per action; divide by actual count (not self.K) because
         # SCHIEBEN has a different world count than direct options.
         totals: dict[int, float] = {a: 0.0 for a in valid}
-        counts: dict[int, int]   = {a: 0   for a in valid}
+        counts: dict[int, int] = {a: 0 for a in valid}
         for (action, _), v in zip(action_worlds, values):
             totals[action] += v
             counts[action] += 1
