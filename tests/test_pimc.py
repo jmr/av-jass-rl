@@ -30,13 +30,10 @@ PIMCAgent._card_action (integration, single-process)
 """
 
 import math
-import random
 
-import torch
 import pytest
 
 from jass.agents.pimc import (
-    PIMC,
     _MCTSNode,
     _run_mcts,
     sample_world,

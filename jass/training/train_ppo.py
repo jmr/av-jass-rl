@@ -167,9 +167,7 @@ def train(cfg: Config):
                     critic_obs_ph = torch.stack(
                         [critic_obs_list[k] for k in ph_idx]
                     ).to(device)
-                    masks_ph = torch.stack([masks_list[k] for k in ph_idx]).to(
-                        device
-                    )
+                    masks_ph = torch.stack([masks_list[k] for k in ph_idx]).to(device)
 
                     lp, ent, val = net.evaluate_actions(
                         obs_ph,

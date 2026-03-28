@@ -247,11 +247,6 @@ def _run_mcts(engine: JassEngine, n_sims: int, c: float) -> _MCTSNode:
     return root
 
 
-# ---------------------------------------------------------------------------
-# Module-level worker functions (required for pickling by multiprocessing)
-# ---------------------------------------------------------------------------
-
-
 def _card_worker(args: tuple) -> dict[str, float]:
     """
     Run MCTS on one sampled world for card play.
