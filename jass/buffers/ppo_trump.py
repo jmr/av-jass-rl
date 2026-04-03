@@ -4,8 +4,6 @@ from dataclasses import dataclass, field
 
 import torch
 
-from jass.constant import Phase
-
 
 @dataclass
 class TrumpRolloutBuffer:
@@ -24,7 +22,6 @@ class TrumpRolloutBuffer:
     values: list[float] = field(default_factory=list)
     rewards: list[float] = field(default_factory=list)
     masks: list[torch.Tensor] = field(default_factory=list)
-    phases: list[Phase] = field(default_factory=list)  # TRUMP_0A or TRUMP_0B
 
     # Populated by compute_advantages()
     advantages: torch.Tensor | None = None
@@ -42,7 +39,6 @@ class TrumpRolloutBuffer:
             self.values,
             self.rewards,
             self.masks,
-            self.phases,
         ):
             lst.clear()
         self.advantages = None
@@ -79,7 +75,6 @@ class TrumpRolloutBuffer:
             self.values.extend(buf.values)
             self.rewards.extend(buf.rewards)
             self.masks.extend(buf.masks)
-            self.phases.extend(buf.phases)
         if any(buf.advantages is not None for buf in buffers):
             self.advantages = torch.cat(
                 [buf.advantages for buf in buffers if buf.advantages is not None]
@@ -117,7 +112,6 @@ class TrumpRolloutBuffer:
                 "obs": [self.obs[i] for i in idx_list],
                 "critic_obs": [self.critic_obs[i] for i in idx_list],
                 "masks": [self.masks[i] for i in idx_list],
-                "phases": [self.phases[i] for i in idx_list],
                 "actions": actions_t[idx],
                 "log_probs": log_probs_t[idx],
                 "advantages": adv[idx],

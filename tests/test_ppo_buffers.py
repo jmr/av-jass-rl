@@ -34,7 +34,6 @@ import torch
 
 from jass.buffers.ppo_card import CardRolloutBuffer
 from jass.buffers.ppo_trump import TrumpRolloutBuffer
-from jass.constant import Phase
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -61,7 +60,6 @@ def _card_entry(
         done=done,
         value=value,
         mask=torch.ones(CARD_MASK_DIM),
-        phase=Phase.CARD,
     )
 
 
@@ -69,7 +67,6 @@ def _trump_entry(
     obs_val: float = 0.0,
     reward: float = 0.0,
     value: float = 0.0,
-    phase: Phase = Phase.TRUMP_0A,
 ):
     """Return a single trump-buffer entry as keyword args."""
     return dict(
@@ -80,7 +77,6 @@ def _trump_entry(
         value=value,
         reward=reward,
         mask=torch.ones(TRUMP_MASK_DIM),
-        phase=phase,
     )
 
 
@@ -94,7 +90,6 @@ def _fill_card(buf: CardRolloutBuffer, entries: list[dict]):
         buf.dones.append(e["done"])
         buf.values.append(e["value"])
         buf.masks.append(e["mask"])
-        buf.phases.append(e["phase"])
 
 
 def _fill_trump(buf: TrumpRolloutBuffer, entries: list[dict]):
@@ -106,7 +101,6 @@ def _fill_trump(buf: TrumpRolloutBuffer, entries: list[dict]):
         buf.values.append(e["value"])
         buf.rewards.append(e["reward"])
         buf.masks.append(e["mask"])
-        buf.phases.append(e["phase"])
 
 
 # ===========================================================================
@@ -302,7 +296,6 @@ class TestCardRolloutBufferMiniBatches:
             buf.dones.append(e["done"])
             buf.values.append(e["value"])
             buf.masks.append(e["mask"])
-            buf.phases.append(e["phase"])
         buf.compute_gae(0.0, 0.99, 0.95)
         return buf
 
@@ -339,7 +332,6 @@ class TestCardRolloutBufferMiniBatches:
             "obs",
             "critic_obs",
             "masks",
-            "phases",
             "actions",
             "log_probs",
             "advantages",
@@ -407,19 +399,6 @@ class TestTrumpRolloutBufferAdvantages:
         buf.compute_advantages()
         assert buf.advantages[0].item() == pytest.approx(1.0, abs=1e-6)
 
-    def test_phases_preserved(self):
-        buf = TrumpRolloutBuffer()
-        _fill_trump(
-            buf,
-            [
-                _trump_entry(phase=Phase.TRUMP_0A),
-                _trump_entry(phase=Phase.TRUMP_0B),
-            ],
-        )
-        assert buf.phases[0] == Phase.TRUMP_0A
-        assert buf.phases[1] == Phase.TRUMP_0B
-
-
 class TestTrumpRolloutBufferMerge:
     def _make_computed_buf(self, n: int, reward: float = 0.5) -> TrumpRolloutBuffer:
         buf = TrumpRolloutBuffer()
@@ -472,7 +451,6 @@ class TestTrumpRolloutBufferMiniBatches:
             buf.values.append(e["value"])
             buf.rewards.append(e["reward"])
             buf.masks.append(e["mask"])
-            buf.phases.append(e["phase"])
         buf.compute_advantages()
         return buf
 
@@ -508,7 +486,6 @@ class TestTrumpRolloutBufferMiniBatches:
             "obs",
             "critic_obs",
             "masks",
-            "phases",
             "actions",
             "log_probs",
             "advantages",

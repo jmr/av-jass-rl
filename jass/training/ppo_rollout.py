@@ -226,7 +226,6 @@ class RolloutCollector:
                             buf.values.append(vals[k].item())
                             buf.rewards.append(0.0)  # patched at episode end
                             buf.masks.append(masks_b[k].cpu())
-                            buf.phases.append(phase)
 
                             # Remember this index so we can patch the reward at episode end.
                             entry_idx = len(buf) - 1
@@ -243,7 +242,6 @@ class RolloutCollector:
                             buf.dones.append(False)  # patched on episode end
                             buf.values.append(vals[k].item())
                             buf.masks.append(masks_b[k].cpu())
-                            buf.phases.append(phase)
 
                             # Track card entries so we can retroactively write the trick reward.
                             entry_idx = len(buf) - 1

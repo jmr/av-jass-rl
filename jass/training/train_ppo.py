@@ -144,41 +144,18 @@ def train(cfg: Config):
                 # so we group samples by phase, stack them, and forward through
                 # the correct head in one batch per phase.
                 for batch in card_rollout.mini_batches(agent_cfg.mini_batch_size):
-                    obs_list: list = batch["obs"]
-                    critic_obs_list: list = batch["critic_obs"]
-                    masks_list: list = batch["masks"]
-                    phases_b: list[Phase] = batch["phases"]
+                    obs_b = torch.stack(batch["obs"]).to(device)
+                    critic_obs_b = torch.stack(batch["critic_obs"]).to(device)
+                    masks_b = torch.stack(batch["masks"]).to(device)
 
                     actions_b = batch["actions"].to(device)
                     old_lp_b = batch["log_probs"].to(device)
                     adv_b = batch["advantages"].to(device)
                     returns_b = batch["returns"].to(device)
 
-                    B = len(actions_b)
-                    new_lp = torch.zeros(B, device=device)
-                    entropy = torch.zeros(B, device=device)
-                    value = torch.zeros(B, device=device)
-
-                    ph_idx = [k for k, p in enumerate(phases_b) if p == Phase.CARD]
-                    if not ph_idx:
-                        continue
-                    ph_mask = torch.tensor(ph_idx, dtype=torch.long, device=device)
-                    obs_ph = torch.stack([obs_list[k] for k in ph_idx]).to(device)
-                    critic_obs_ph = torch.stack(
-                        [critic_obs_list[k] for k in ph_idx]
-                    ).to(device)
-                    masks_ph = torch.stack([masks_list[k] for k in ph_idx]).to(device)
-
-                    lp, ent, val = net.evaluate_actions(
-                        obs_ph,
-                        Phase.CARD,
-                        masks_ph,
-                        actions_b[ph_mask],
-                        critic_obs_ph,
+                    new_lp, entropy, value = net.evaluate_actions(
+                        obs_b, Phase.CARD, masks_b, actions_b, critic_obs_b
                     )
-                    new_lp[ph_mask] = lp
-                    entropy[ph_mask] = ent
-                    value[ph_mask] = val
 
                     # ── PPO clipped surrogate objective ──────────────────────
                     # ratio = π_new(a|s) / π_old(a|s)  (computed in log-space for stability)
@@ -221,46 +198,19 @@ def train(cfg: Config):
                 # trump_critic), so we can stack observations directly without
                 # grouping by phase.
                 for batch in trump_rollout.mini_batches(agent_cfg.mini_batch_size):
-                    obs_list = batch["obs"]
-                    critic_obs_list = batch["critic_obs"]
-                    masks_list = batch["masks"]
-                    phases_b = batch["phases"]
+                    obs_b = torch.stack(batch["obs"]).to(device)
+                    critic_obs_b = torch.stack(batch["critic_obs"]).to(device)
+                    masks_b = torch.stack(batch["masks"]).to(device)
 
                     actions_b = batch["actions"].to(device)
                     old_lp_b = batch["log_probs"].to(device)
                     adv_b = batch["advantages"].to(device)
                     returns_b = batch["returns"].to(device)
 
-                    B = len(actions_b)
-                    new_lp = torch.zeros(B, device=device)
-                    entropy = torch.zeros(B, device=device)
-                    value = torch.zeros(B, device=device)
-
-                    # Trump has two sub-phases (TRUMP_0A and TRUMP_0B) but both
-                    # use the same network heads — group them together.
-                    for ph in (Phase.TRUMP_0A, Phase.TRUMP_0B):
-                        ph_idx = [k for k, p in enumerate(phases_b) if p == ph]
-                        if not ph_idx:
-                            continue
-                        ph_mask = torch.tensor(ph_idx, dtype=torch.long, device=device)
-                        obs_ph = torch.stack([obs_list[k] for k in ph_idx]).to(device)
-                        critic_obs_ph = torch.stack(
-                            [critic_obs_list[k] for k in ph_idx]
-                        ).to(device)
-                        masks_ph = torch.stack([masks_list[k] for k in ph_idx]).to(
-                            device
-                        )
-
-                        lp, ent, val = net.evaluate_actions(
-                            obs_ph,
-                            ph,
-                            masks_ph,
-                            actions_b[ph_mask],
-                            critic_obs_ph,
-                        )
-                        new_lp[ph_mask] = lp
-                        entropy[ph_mask] = ent
-                        value[ph_mask] = val
+                    # Both TRUMP_0A and TRUMP_0B use the same heads.
+                    new_lp, entropy, value = net.evaluate_actions(
+                        obs_b, Phase.TRUMP_0A, masks_b, actions_b, critic_obs_b
+                    )
 
                     ratio = (new_lp - old_lp_b).exp()
                     surr1 = ratio * adv_b

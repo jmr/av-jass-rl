@@ -16,9 +16,6 @@ from dataclasses import dataclass, field
 
 import torch
 
-from jass.constant import Phase
-
-
 @dataclass
 class CardRolloutBuffer:
     """Accumulates card-phase live-player transitions for one PPO update cycle."""
@@ -31,7 +28,6 @@ class CardRolloutBuffer:
     dones: list[bool] = field(default_factory=list)
     values: list[float] = field(default_factory=list)
     masks: list[torch.Tensor] = field(default_factory=list)
-    phases: list[Phase] = field(default_factory=list)
 
     # Populated by compute_gae()
     advantages: torch.Tensor | None = None
@@ -50,7 +46,6 @@ class CardRolloutBuffer:
             self.dones,
             self.values,
             self.masks,
-            self.phases,
         ):
             lst.clear()
         self.advantages = None
@@ -78,7 +73,6 @@ class CardRolloutBuffer:
             self.dones.extend(buf.dones)
             self.values.extend(buf.values)
             self.masks.extend(buf.masks)
-            self.phases.extend(buf.phases)
         self.advantages = torch.cat([buf.advantages for buf in buffers])
         self.returns = torch.cat([buf.returns for buf in buffers])
 
@@ -150,7 +144,6 @@ class CardRolloutBuffer:
                 "obs": [self.obs[i] for i in idx_list],
                 "critic_obs": [self.critic_obs[i] for i in idx_list],
                 "masks": [self.masks[i] for i in idx_list],
-                "phases": [self.phases[i] for i in idx_list],
                 "actions": actions_t[idx],
                 "log_probs": log_probs_t[idx],
                 "advantages": adv[idx],
