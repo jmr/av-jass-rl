@@ -167,11 +167,11 @@ def _is_terminal(engine: JassEngine) -> bool:
 
 
 def _rollout_value(engine: JassEngine) -> float:
-    """Random play to terminal. Returns (scores[0] − scores[1]) / 157."""
-    sim = engine.clone()
-    while not _is_terminal(sim):
-        _apply_card(sim, random.choice(sim.get_valid_moves(sim.current_player)))
-    return (sim.team_scores[0] - sim.team_scores[1]) / 157.0
+    """Random play to terminal, mutating engine in place. Returns (scores[0] − scores[1]) / 157.
+    Caller must pass a clone — engine is not safe to use after this call."""
+    while not _is_terminal(engine):
+        _apply_card(engine, random.choice(engine.get_valid_moves(engine.current_player)))
+    return (engine.team_scores[0] - engine.team_scores[1]) / 157.0
 
 
 def _run_mcts(engine: JassEngine, n_sims: int, c: float) -> _MCTSNode:

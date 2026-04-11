@@ -2,12 +2,12 @@
 # Run: python -m jass.evaluation.tournament configs/tournament.yaml
 
 team0:
-  type: ppo
+  type: pimc
   checkpoint: /Users/alessio/Documents/github/jass-reinforcement-learning/checkpoints/ppo/20260403-090459/ppo_ep25000037.pt
   config: /Users/alessio/Documents/github/jass-reinforcement-learning/configs/ppo.yaml
 
 team1:
-  type: dqn
+  type: random
   checkpoint: /Users/alessio/Documents/github/jass-reinforcement-learning/checkpoints/dqn_per/20260326-101755/dqn_ep10000001.pt
   config: /Users/alessio/Documents/github/jass-reinforcement-learning/configs/dqn_per.yaml
 

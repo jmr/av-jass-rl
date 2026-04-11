@@ -1,5 +1,6 @@
 import random
 
+import numpy as np
 import torch
 from typing import List
 from jass.constant import Card, Color, Height, SCORING_NORMAL, SCORING_TRUMP
@@ -26,7 +27,7 @@ class JassEngine:
         self.hands = [[] for _ in range(4)]
         self.history = []  # List of completed tricks
         self.current_trick: List[tuple[int, Card]] = []
-        self.void_suits = torch.zeros((4, 4))  # [Player, Color] - 1 if player is void
+        self.void_suits = np.zeros((4, 4), dtype=np.uint8)  # [Player, Color] - 1 if player is void
         self.trump = None
         self.current_player = 0
         self.team_scores = [0, 0]  # Team 0 (P0, P2), Team 1 (P1, P3)
@@ -48,7 +49,7 @@ class JassEngine:
         c.hands = [list(h) for h in self.hands]
         c.history = [list(trick) for trick in self.history]
         c.current_trick = list(self.current_trick)
-        c.void_suits = self.void_suits.clone()  # tensor: must clone
+        c.void_suits = self.void_suits.copy()  # numpy array
         c.trump = self.trump
         c.current_player = self.current_player
         c.team_scores = list(self.team_scores)
@@ -86,75 +87,61 @@ class JassEngine:
     def get_valid_moves(self, player_idx: int) -> List[Card]:
         hand = self.hands[player_idx]
         if not self.current_trick:
-            # First player can play anything
             return hand
 
-        lead_card = self.current_trick[0][1]
-        lead_color = lead_card.color
+        lead_color = self.current_trick[0][1].color
+        trump = self.trump
 
-        # Check hand composition
-        trumps_in_hand = [c for c in hand if c.color == self.trump]
-        has_lead_color = any(c.color == lead_color for c in hand)
-
-        # Special check: Does player only have the Jack of Trump?
-        has_only_trump_jack = (
-            len(trumps_in_hand) == 1 and trumps_in_hand[0].height == Height.JACK
-        )
+        # Single pass: categorise cards into three buckets.
+        lead_cards: List[Card] = []
+        trump_cards: List[Card] = []
+        other_cards: List[Card] = []
+        for c in hand:
+            col = c.color
+            if col == lead_color:
+                lead_cards.append(c)
+            elif col == trump:
+                trump_cards.append(c)
+            else:
+                other_cards.append(c)
 
         # --- CASE 1: TRUMP IS LED ---
-        if lead_color == self.trump:
-            # If trump is led, must follow suit unless your only trump is the Jack.
-            if has_lead_color:
-                if has_only_trump_jack:
-                    return hand
-                else:
-                    return trumps_in_hand
-            else:
-                # If no trump is in our hands, play anything.
+        # lead_cards == all trump cards in hand (lead_color == trump)
+        if lead_color == trump:
+            if not lead_cards:
+                return hand  # no trump → play anything
+            # Must follow trump, except when the only trump is the Jack.
+            if len(lead_cards) == 1 and lead_cards[0].height == Height.JACK:
                 return hand
+            return lead_cards
 
         # --- CASE 2: NON-TRUMP IS LED ---
-        valid_moves = []
+        if lead_cards:
+            return lead_cards  # must follow suit
 
-        # Determine if somebody has already played trump and get the highest trump card
+        # No lead-color cards: can play anything, subject to under-trump restriction.
+        if not trump_cards:
+            return hand  # only other_cards, all valid
+
         highest_trump_val = -1
         for _, c in self.current_trick:
-            if c.color == self.trump:
-                highest_trump_val = max(highest_trump_val, self._get_card_strength(c))
+            if c.color == trump:
+                v = self._get_card_strength(c)
+                if v > highest_trump_val:
+                    highest_trump_val = v
 
-        for card in hand:
-            # A) Following suit is always valid (as lead color is not trump)
-            if card.color == lead_color:
-                valid_moves.append(card)
-                continue
+        if highest_trump_val == -1:
+            return hand  # no trump in trick yet, anything goes
 
-            # B) Playing a Trump (Trumping)
-            if card.color == self.trump:
-                # Rule:
-                # If someone already trumped, you cannot play a lower trump
-                # unless you only have trumps left in your hand.
-                if highest_trump_val != -1:
-                    if self._get_card_strength(card) < highest_trump_val:
-                        # This is an undertrump. Only allowed if hand is ONLY trumps.
-                        if all(
-                            c.color == self.trump
-                            and self._get_card_strength(c) < highest_trump_val
-                            for c in hand
-                        ):
-                            valid_moves.append(card)
-                    else:
-                        valid_moves.append(card)  # Overtrumping is allowed
-                else:
-                    valid_moves.append(
-                        card
-                    )  # First trump in the trick is always allowed
-                continue
+        # Under-trump is only legal when the entire hand is lower trumps
+        # (player has no other choice).
+        if not other_cards and all(
+            self._get_card_strength(c) < highest_trump_val for c in trump_cards
+        ):
+            return trump_cards  # forced under-trump
 
-            # C) no card of the lead color
-            if not has_lead_color:
-                valid_moves.append(card)
-
-        return valid_moves
+        valid_trumps = [c for c in trump_cards if self._get_card_strength(c) >= highest_trump_val]
+        return other_cards + valid_trumps
 
     def get_valid_move_mask(self, player_idx: int) -> torch.Tensor:
         valid_moves = self.get_valid_moves(player_idx=player_idx)
@@ -295,9 +282,9 @@ class JassEngine:
             trump_vec[self.trump.value] = 1
 
         # --- Void suits (4 × 4 = 16) — rows reordered by relative player ---
-        void_relative = torch.zeros(4, 4)
-        for p_idx in range(4):
-            void_relative[rel(p_idx)] = self.void_suits[p_idx]
+        # Row r of void_relative = absolute player (player_id + r) % 4
+        perm = [(player_id + r) % 4 for r in range(4)]
+        void_relative = torch.as_tensor(self.void_suits[perm], dtype=torch.float32)
 
         # --- Team scores normalised (2) — [my_score, opponent_score] ---
         scores_vec = torch.tensor(
