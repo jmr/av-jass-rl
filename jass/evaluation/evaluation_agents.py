@@ -39,7 +39,9 @@ class PPOPlayer(Agent):
             action_mask.shape[0]
         ]
         with torch.no_grad():
-            q = self.net.actor_logits(obs.unsqueeze(0).to(self.device), phase).squeeze(0)
+            q = self.net.actor_logits(obs.unsqueeze(0).to(self.device), phase).squeeze(
+                0
+            )
         q[~action_mask.to(self.device).bool()] = -float("inf")
         return int(q.argmax().item())
 
@@ -69,6 +71,7 @@ class PPOPlayer(Agent):
         net.load_state_dict(ckpt["net"])
         net.eval()
         return PPOPlayer(net, device)
+
 
 class DQNPlayer(Agent):
     """Greedy DQN inference from a loaded QNetwork (no ε)."""

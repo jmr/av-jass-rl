@@ -399,6 +399,7 @@ class TestTrumpRolloutBufferAdvantages:
         buf.compute_advantages()
         assert buf.advantages[0].item() == pytest.approx(1.0, abs=1e-6)
 
+
 class TestTrumpRolloutBufferMerge:
     def _make_computed_buf(self, n: int, reward: float = 0.5) -> TrumpRolloutBuffer:
         buf = TrumpRolloutBuffer()

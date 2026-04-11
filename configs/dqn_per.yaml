@@ -2,7 +2,7 @@
 # Run: python -m jass.training.train configs/dqn_per.yaml
 
 training:
-  device: cuda   # cpu | cuda | mps
+  device: cpu   # cpu | cuda | mps
   seed: 42
   episodes: 30000000
   opponent_pool: 30
@@ -43,11 +43,15 @@ network:
     layers:
       - units: 64
         layer_norm: true
+        residual: true
       - units: 128
         layer_norm: true
+        residual: true
   card:
     layers:
       - units: 512
         layer_norm: true
+        residual: true
       - units: 1024
         layer_norm: true
+        residual: true

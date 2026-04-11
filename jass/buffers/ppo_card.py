@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 import torch
 
+
 @dataclass
 class CardRolloutBuffer:
     """Accumulates card-phase live-player transitions for one PPO update cycle."""

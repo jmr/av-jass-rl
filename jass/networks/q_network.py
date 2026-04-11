@@ -1,6 +1,5 @@
 """
 jass/networks/q_network.py — Q-network for DQN.
-
 Architecture: two independent heads built from QNetworkConfig so hidden-layer
 depth, width, and LayerNorm can all be changed via the YAML config.
 
@@ -49,9 +48,8 @@ class QNetwork(nn.Module):
         cfg : QNetworkConfig specifying hidden layers for each head.
     """
 
-    def __init__(self, cfg: QNetworkConfig):
+    def __init__(self, cfg: QNetworkConfig) -> None:
         super().__init__()
-
         self.trump = build_head(37, cfg.trump, 5)
         self.card = build_head(1681, cfg.card, 36)
 

@@ -366,3 +366,4 @@ def train(cfg: Config):
         pbar.close()
 
     tqdm.write("Training complete.")
+    return agent.live_net

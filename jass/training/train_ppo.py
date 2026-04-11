@@ -298,3 +298,4 @@ def train(cfg: Config):
         pbar.close()
 
     tqdm.write("Training complete.")
+    return net

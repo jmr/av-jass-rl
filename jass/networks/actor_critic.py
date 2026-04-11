@@ -24,25 +24,20 @@ from jass.config.network import ActorCriticNetworkConfig
 from jass.constant import Phase
 from jass.networks.helper import build_head
 
-# ---------------------------------------------------------------------------
-# Fixed game dimensions
-# ---------------------------------------------------------------------------
-TRUMP_ACTOR_DIM = 37  # hand(36) + schieben_flag(1)
+TRUMP_ACTOR_DIM = 37
 CARD_ACTOR_DIM = 1681
-
-TRUMP_CRITIC_DIM = 149  # 4×hand(144) + chooser_oh(4) + schieben(1)
-CARD_CRITIC_DIM = 1789  # 4×hand(144) + game_state_no_hand(1645)
+TRUMP_CRITIC_DIM = 149
+CARD_CRITIC_DIM = 1789
 
 
 class ActorCritic(nn.Module):
-    """
-    Two-headed actor + two-headed centralized critic for Jass PPO.
+    """Two-headed actor + two-headed centralized critic for Jass PPO.
 
     Args:
-        cfg : ActorCriticNetworkConfig (layer widths / norms).
+        cfg : ActorCriticNetworkConfig (layer widths, norms, residual flags).
     """
 
-    def __init__(self, cfg: ActorCriticNetworkConfig):
+    def __init__(self, cfg: ActorCriticNetworkConfig) -> None:
         super().__init__()
 
         # ---- Actor ----
@@ -53,29 +48,17 @@ class ActorCritic(nn.Module):
         self.trump_critic = build_head(TRUMP_CRITIC_DIM, cfg.critic, 1)
         self.card_critic = build_head(CARD_CRITIC_DIM, cfg.critic, 1)
 
-    # ------------------------------------------------------------------
-    # Actor helpers
-    # ------------------------------------------------------------------
-
     def actor_logits(self, obs: torch.Tensor, phase: Phase) -> torch.Tensor:
-        """Raw logits for the policy head corresponding to `phase`."""
+        """Raw logits for the policy head corresponding to ``phase``."""
         if phase in (Phase.TRUMP_0A, Phase.TRUMP_0B):
             return self.trump_actor(obs)
         return self.card_actor(obs)
 
-    # ------------------------------------------------------------------
-    # Critic helpers
-    # ------------------------------------------------------------------
-
     def get_value(self, critic_obs: torch.Tensor, phase: Phase) -> torch.Tensor:
-        """Scalar value estimate; critic_obs must match the phase's critic dim."""
+        """Scalar value estimate; ``critic_obs`` must match the phase's critic dim."""
         if phase in (Phase.TRUMP_0A, Phase.TRUMP_0B):
             return self.trump_critic(critic_obs).squeeze(-1)
         return self.card_critic(critic_obs).squeeze(-1)
-
-    # ------------------------------------------------------------------
-    # Combined helpers (used in rollout collection and PPO update)
-    # ------------------------------------------------------------------
 
     def act(
         self,
@@ -84,8 +67,7 @@ class ActorCritic(nn.Module):
         mask: torch.Tensor,
         critic_obs: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        """
-        Sample an action during rollout collection.
+        """Sample an action during rollout collection.
 
         Returns:
             action   : (B,) sampled actions
@@ -112,8 +94,7 @@ class ActorCritic(nn.Module):
         action: torch.Tensor,
         critic_obs: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """
-        Re-evaluate stored (obs, action) pairs during the PPO update.
+        """Re-evaluate stored (obs, action) pairs during the PPO update.
 
         Returns:
             log_prob : (B,) log π(action | obs) under current weights
@@ -124,10 +105,6 @@ class ActorCritic(nn.Module):
         logits = logits.masked_fill(~mask.bool(), float("-inf"))
         dist = Categorical(logits=logits)
         return dist.log_prob(action), dist.entropy(), self.get_value(critic_obs, phase)
-
-    # ------------------------------------------------------------------
-    # Opponent-pool snapshot (actor-only copy for frozen inference)
-    # ------------------------------------------------------------------
 
     def snapshot(self) -> "ActorCritic":
         """Detached deepcopy in eval mode — use for opponent pool."""

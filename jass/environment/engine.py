@@ -27,7 +27,9 @@ class JassEngine:
         self.hands = [[] for _ in range(4)]
         self.history = []  # List of completed tricks
         self.current_trick: List[tuple[int, Card]] = []
-        self.void_suits = np.zeros((4, 4), dtype=np.uint8)  # [Player, Color] - 1 if player is void
+        self.void_suits = np.zeros(
+            (4, 4), dtype=np.uint8
+        )  # [Player, Color] - 1 if player is void
         self.trump = None
         self.current_player = 0
         self.team_scores = [0, 0]  # Team 0 (P0, P2), Team 1 (P1, P3)
@@ -140,7 +142,9 @@ class JassEngine:
         ):
             return trump_cards  # forced under-trump
 
-        valid_trumps = [c for c in trump_cards if self._get_card_strength(c) >= highest_trump_val]
+        valid_trumps = [
+            c for c in trump_cards if self._get_card_strength(c) >= highest_trump_val
+        ]
         return other_cards + valid_trumps
 
     def get_valid_move_mask(self, player_idx: int) -> torch.Tensor:

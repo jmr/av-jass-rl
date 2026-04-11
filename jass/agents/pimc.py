@@ -170,7 +170,9 @@ def _rollout_value(engine: JassEngine) -> float:
     """Random play to terminal, mutating engine in place. Returns (scores[0] − scores[1]) / 157.
     Caller must pass a clone — engine is not safe to use after this call."""
     while not _is_terminal(engine):
-        _apply_card(engine, random.choice(engine.get_valid_moves(engine.current_player)))
+        _apply_card(
+            engine, random.choice(engine.get_valid_moves(engine.current_player))
+        )
     return (engine.team_scores[0] - engine.team_scores[1]) / 157.0
 
 
@@ -355,7 +357,9 @@ class PIMC:
         sign = 1 if player % 2 == 0 else -1
         return max(
             valid,
-            key=lambda i: sign * action_value.get(i, 0.0) / max(action_count.get(i, 1), 1),
+            key=lambda i: (
+                sign * action_value.get(i, 0.0) / max(action_count.get(i, 1), 1)
+            ),
         )
 
     # ------------------------------------------------------------------

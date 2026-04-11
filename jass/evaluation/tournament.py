@@ -21,7 +21,13 @@ import torch
 from tqdm import tqdm
 
 from jass.config.tournament import TournamentConfig
-from jass.evaluation.evaluation_agents import Agent, DQNPlayer, PIMCAgent, PPOPlayer, RandomAgent
+from jass.evaluation.evaluation_agents import (
+    Agent,
+    DQNPlayer,
+    PIMCAgent,
+    PPOPlayer,
+    RandomAgent,
+)
 from jass.evaluation.rule_based_agent import RuleBasedAgent
 from jass.constant import Phase
 from jass.environment.env import JassEnv, SCHIEBEN
