@@ -34,17 +34,23 @@ actor_critic_network:
     layers:
       - units: 64
         layer_norm: false
+        residual: true
       - units: 64
         layer_norm: false
+        residual: true
   actor_card:
     layers:
       - units: 512
         layer_norm: true
+        residual: true
       - units: 256
         layer_norm: true
+        residual: true
   critic:
     layers:
       - units: 512
         layer_norm: true
+        residual: true
       - units: 256
         layer_norm: true
+        residual: true

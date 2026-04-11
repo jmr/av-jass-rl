@@ -1,0 +1,82 @@
+# Optuna hyperparameter search for PPO
+# Run: python -m jass.training.tune configs/optuna_ppo.yaml
+
+base_config: configs/ppo.yaml
+
+study:
+  name: jass-ppo-optuna
+  n_trials: 100
+  direction: maximize
+  eval_episodes: 100000
+  eval_games: 300
+  storage: sqlite:///optuna_ppo.db   # remove to run in-memory (no persistence)
+  n_jobs: 4
+
+agent:
+  lr_actor:
+    type: float
+    low: 1.0e-5
+    high: 1.0e-3
+    log: true
+  lr_critic:
+    type: float
+    low: 1.0e-5
+    high: 1.0e-3
+    log: true
+  max_grad_norm:
+    type: float
+    low: 0.1
+    high: 1.0
+  n_epochs:
+    type: int
+    low: 2
+    high: 10
+  entropy_coef:
+    type: float
+    low: 0.0
+    high: 0.05
+  value_coef:
+    type: float
+    low: 0.25
+    high: 1.0
+  clip_epsilon:
+    type: float
+    low: 0.1
+    high: 0.4
+
+actor_critic_network:
+  actor_trump:
+    n_layers:
+      type: int
+      low: 1
+      high: 3
+    units:
+      type: categorical
+      choices: [64, 128, 256]
+    layer_norm:
+      type: categorical
+      choices: [true, false]
+
+  actor_card:
+    n_layers:
+      type: int
+      low: 1
+      high: 4
+    units:
+      type: categorical
+      choices: [256, 512, 1024]
+    layer_norm:
+      type: categorical
+      choices: [true, false]
+
+  critic:
+    n_layers:
+      type: int
+      low: 1
+      high: 4
+    units:
+      type: categorical
+      choices: [256, 512, 1024]
+    layer_norm:
+      type: categorical
+      choices: [true, false]

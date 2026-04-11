@@ -24,10 +24,11 @@ from jass.config.network import ActorCriticNetworkConfig
 from jass.constant import Phase
 from jass.networks.helper import build_head
 
-TRUMP_ACTOR_DIM = 37
+TRUMP_ACTOR_DIM = 37  # hand(36) + schieben_flag(1)
 CARD_ACTOR_DIM = 1681
-TRUMP_CRITIC_DIM = 149
-CARD_CRITIC_DIM = 1789
+
+TRUMP_CRITIC_DIM = 149  # 4×hand(144) + chooser_oh(4) + schieben(1)
+CARD_CRITIC_DIM = 1789  # 4×hand(144) + game_state_no_hand(1645)
 
 
 class ActorCritic(nn.Module):
@@ -79,12 +80,7 @@ class ActorCritic(nn.Module):
         logits = logits.masked_fill(~mask.bool(), float("-inf"))
         dist = Categorical(logits=logits)
         action = dist.sample()
-        return (
-            action,
-            dist.log_prob(action),
-            dist.entropy(),
-            self.get_value(critic_obs, phase),
-        )
+        return action, dist.log_prob(action), dist.entropy(), self.get_value(critic_obs, phase)
 
     def evaluate_actions(
         self,

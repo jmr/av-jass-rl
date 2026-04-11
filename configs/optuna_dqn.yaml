@@ -1,0 +1,55 @@
+# Optuna hyperparameter search for DQN
+# Run: python -m jass.training.tune configs/optuna_dqn.yaml
+
+base_config: configs/dqn_per.yaml
+
+study:
+  name: jass-dqn-optuna
+  n_trials: 100
+  direction: maximize
+  eval_episodes: 100000
+  eval_games: 300
+  storage: sqlite:///optuna_dqn.db   # remove to run in-memory (no persistence)
+  n_jobs: 4
+
+agent:
+  lr:
+    type: float
+    low: 1.0e-5
+    high: 1.0e-3
+    log: true
+  target_update:
+    type: int
+    low: 100
+    high: 2000
+
+training:
+  learn_per_episode:
+    type: int
+    low: 1
+    high: 8
+
+network:
+  trump:
+    n_layers:
+      type: int
+      low: 1
+      high: 3
+    units:
+      type: categorical
+      choices: [64, 128, 256]
+    layer_norm:
+      type: categorical
+      choices: [true, false]
+
+  card:
+    n_layers:
+      type: int
+      low: 1
+      high: 4
+    units:
+      type: categorical
+      choices: [256, 512, 1024]
+    layer_norm:
+      type: categorical
+      choices: [true, false]
