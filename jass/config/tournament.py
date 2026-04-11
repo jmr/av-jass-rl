@@ -8,7 +8,7 @@ from pydantic import BaseModel, model_validator
 class TeamConfig(BaseModel):
     """Configuration for one side of the tournament."""
 
-    type: Literal["random", "rule_based", "dqn", "pimc"] = "random"
+    type: Literal["random", "rule_based", "dqn", "pimc", "ppo"] = "random"
 
     # Required when type == "dqn"; ignored otherwise.
     checkpoint: str | None = None

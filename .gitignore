@@ -12,6 +12,7 @@ RL_PLAN.md
 **/.DS_Store
 # C extensions
 *.so
+*.pt
 
 # Distribution / packaging
 .Python

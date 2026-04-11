@@ -351,9 +351,11 @@ class PIMC:
                 action_count[idx] = action_count.get(idx, 0) + 1
 
         valid = action_mask.nonzero(as_tuple=True)[0].tolist()
+        # Team 1 (seats 1 & 3) should minimise team-0's advantage, not maximise it.
+        sign = 1 if player % 2 == 0 else -1
         return max(
             valid,
-            key=lambda i: action_value.get(i, 0.0) / max(action_count.get(i, 1), 1),
+            key=lambda i: sign * action_value.get(i, 0.0) / max(action_count.get(i, 1), 1),
         )
 
     # ------------------------------------------------------------------
@@ -395,7 +397,8 @@ class PIMC:
             totals[action] += v
             counts[action] += 1
 
-        return max(valid, key=lambda a: totals[a] / counts[a])
+        sign = 1 if player % 2 == 0 else -1
+        return max(valid, key=lambda a: sign * totals[a] / counts[a])
 
     def _set_trump_for_rollout(
         self,

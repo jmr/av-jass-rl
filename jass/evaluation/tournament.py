@@ -21,7 +21,7 @@ import torch
 from tqdm import tqdm
 
 from jass.config.tournament import TournamentConfig
-from jass.evaluation.evaluation_agents import Agent, DQNPlayer, PIMCAgent, RandomAgent
+from jass.evaluation.evaluation_agents import Agent, DQNPlayer, PIMCAgent, PPOPlayer, RandomAgent
 from jass.evaluation.rule_based_agent import RuleBasedAgent
 from jass.constant import Phase
 from jass.environment.env import JassEnv, SCHIEBEN
@@ -54,6 +54,12 @@ def build_agent(
         )
     if agent_type == "pimc":
         return PIMCAgent()
+    if agent_type == "ppo":
+        if checkpoint is None:
+            raise ValueError("agent_type='ppo' requires a checkpoint path.")
+        return PPOPlayer.load_ppo_player(
+            checkpoint, config, device or torch.device("cpu")
+        )
     raise ValueError(
         f"Unknown agent type: {agent_type!r}. Choose random | rule_based | dqn | pimc."
     )
