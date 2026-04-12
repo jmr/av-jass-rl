@@ -18,6 +18,7 @@ import yaml
 from jass.config.base import Config
 from jass.training.train_dqn import train as train_dqn
 from jass.training.train_ppo import train as train_ppo
+from jass.training.train_rainbow import train as train_rainbow
 
 
 def main():
@@ -50,6 +51,8 @@ def main():
         train_dqn(cfg)
     elif cfg.agent.type == "ppo":
         train_ppo(cfg)
+    elif cfg.agent.type == "rainbow":
+        train_rainbow(cfg)
     else:
         sys.exit(f"[train] Unknown agent type: {cfg.agent.type!r}")
 

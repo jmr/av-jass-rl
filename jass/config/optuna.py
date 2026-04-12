@@ -1,7 +1,7 @@
 """
 jass/config/optuna.py — Pydantic models for Optuna hyperparameter search configs.
 
-Two root models: DQNOptunaConfig and PPOOptunaConfig.
+Three root models: DQNOptunaConfig, PPOOptunaConfig, RainbowOptunaConfig.
 Each embeds a StudyConfig plus a typed search-space that mirrors the structure
 of the corresponding training config (agent / network / training sections).
 
@@ -72,13 +72,20 @@ class LayersSearchSpace(BaseModel):
     layer_norm: CategoricalParam = Field(
         default_factory=lambda: CategoricalParam(choices=[True, False])
     )
+    # Whether to add a residual connection around every pair of layers.
+    # None means the param is not tuned (use the base config value).
+    residual: CategoricalParam | None = None
 
 
 # ---- DQN ----
-
-
 class DQNAgentSearchSpace(BaseModel):
     lr: SearchParam | None = None
+    gamma: SearchParam | None = None
+    eps_end: SearchParam | None = None
+    eps_decay_steps_card: SearchParam | None = None
+    eps_decay_steps_trump: SearchParam | None = None
+    gradient_clip: SearchParam | None = None
+    batch_size: SearchParam | None = None
     target_update: SearchParam | None = None
 
 
@@ -91,9 +98,13 @@ class DQNNetworkSearchSpace(BaseModel):
     card: LayersSearchSpace | None = None
 
 
+# ---- PER buffer (shared by DQN and Rainbow) ----
+class PERBufferSearchSpace(BaseModel):
+    alpha: SearchParam | None = None
+    beta_start: SearchParam | None = None
+
+
 # ---- PPO ----
-
-
 class PPOAgentSearchSpace(BaseModel):
     lr_actor: SearchParam | None = None
     lr_critic: SearchParam | None = None
@@ -102,12 +113,31 @@ class PPOAgentSearchSpace(BaseModel):
     entropy_coef: SearchParam | None = None
     value_coef: SearchParam | None = None
     clip_epsilon: SearchParam | None = None
+    gamma: SearchParam | None = None
+    gae_lambda: SearchParam | None = None
+    rollout_steps: SearchParam | None = None
+    mini_batch_size: SearchParam | None = None
 
 
 class ActorCriticNetworkSearchSpace(BaseModel):
     actor_trump: LayersSearchSpace | None = None
     actor_card: LayersSearchSpace | None = None
     critic: LayersSearchSpace | None = None
+
+
+# ---- Rainbow ----
+class RainbowAgentSearchSpace(BaseModel):
+    lr: SearchParam | None = None
+    gamma: SearchParam | None = None
+    n_step: SearchParam | None = None
+    n_atoms: SearchParam | None = None
+    target_update: SearchParam | None = None
+    gradient_clip: SearchParam | None = None
+    batch_size: SearchParam | None = None
+
+
+class RainbowTrainingSearchSpace(BaseModel):
+    learn_per_episode: SearchParam | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -138,6 +168,7 @@ class DQNOptunaConfig(BaseModel):
     agent: DQNAgentSearchSpace = Field(default_factory=DQNAgentSearchSpace)
     training: DQNTrainingSearchSpace = Field(default_factory=DQNTrainingSearchSpace)
     network: DQNNetworkSearchSpace = Field(default_factory=DQNNetworkSearchSpace)
+    replay_buffer: PERBufferSearchSpace = Field(default_factory=PERBufferSearchSpace)
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> "DQNOptunaConfig":
@@ -157,5 +188,23 @@ class PPOOptunaConfig(BaseModel):
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> "PPOOptunaConfig":
+        with open(path) as f:
+            return cls.model_validate(yaml.safe_load(f))
+
+
+class RainbowOptunaConfig(BaseModel):
+    """Optuna search config for Rainbow DQN. ``base_config`` points to the base YAML."""
+
+    base_config: str
+    study: StudyConfig = Field(default_factory=StudyConfig)
+    agent: RainbowAgentSearchSpace = Field(default_factory=RainbowAgentSearchSpace)
+    training: RainbowTrainingSearchSpace = Field(
+        default_factory=RainbowTrainingSearchSpace
+    )
+    network: DQNNetworkSearchSpace = Field(default_factory=DQNNetworkSearchSpace)
+    replay_buffer: PERBufferSearchSpace = Field(default_factory=PERBufferSearchSpace)
+
+    @classmethod
+    def from_yaml(cls, path: str | Path) -> "RainbowOptunaConfig":
         with open(path) as f:
             return cls.model_validate(yaml.safe_load(f))

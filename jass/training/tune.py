@@ -1,5 +1,5 @@
 """
-jass/training/tune.py — Optuna hyperparameter search for DQN and PPO.
+jass/training/tune.py — Optuna hyperparameter search for DQN, PPO, and Rainbow.
 
 The script auto-detects the agent type from the ``base_config`` path
 referenced inside the optuna YAML, then runs a study where each trial:
@@ -18,6 +18,7 @@ the main process blocks until all trials are done.
 Usage:
     python -m jass.training.tune configs/optuna_dqn.yaml
     python -m jass.training.tune configs/optuna_ppo.yaml
+    python -m jass.training.tune configs/optuna_rainbow.yaml
 """
 
 from __future__ import annotations
@@ -41,14 +42,17 @@ from jass.config.optuna import (
     FloatParam,
     IntParam,
     LayersSearchSpace,
+    PERBufferSearchSpace,
     PPOOptunaConfig,
+    RainbowOptunaConfig,
     SearchParam,
 )
-from jass.evaluation.evaluation_agents import DQNPlayer, PPOPlayer
+from jass.evaluation.evaluation_agents import DQNPlayer, PPOPlayer, RainbowPlayer
 from jass.evaluation.rule_based_agent import RuleBasedAgent
 from jass.evaluation.tournament import run_tournament
 from jass.training.train_dqn import train as train_dqn
 from jass.training.train_ppo import train as train_ppo
+from jass.training.train_rainbow import train as train_rainbow
 
 
 # ---------------------------------------------------------------------------
@@ -72,8 +76,30 @@ def _build_layers(
     n = trial.suggest_int(f"{prefix}.n_layers", space.n_layers.low, space.n_layers.high)
     units = _suggest(trial, f"{prefix}.units", space.units)
     layer_norm = _suggest(trial, f"{prefix}.layer_norm", space.layer_norm)
-    print(f"{n} layers, {units} units/layer, layer_norm={layer_norm}")
-    return [LayerConfig(units=units, layer_norm=layer_norm) for _ in range(n)]
+    residual = (
+        _suggest(trial, f"{prefix}.residual", space.residual)
+        if space.residual is not None
+        else None
+    )
+    print(f"{n} layers, {units} units/layer, layer_norm={layer_norm}, residual={residual}")
+    kwargs = {"units": units, "layer_norm": layer_norm}
+    if residual is not None:
+        kwargs["residual"] = residual
+    return [LayerConfig(**kwargs) for _ in range(n)]
+
+
+def _build_per_buffer_config(
+    trial: optuna.Trial, prefix: str, space: PERBufferSearchSpace, base_buf_cfg
+):
+    """Apply PER buffer overrides to the base replay buffer config."""
+    buf_updates: dict = {}
+    if space.alpha is not None:
+        buf_updates["alpha"] = _suggest(trial, f"{prefix}.alpha", space.alpha)
+    if space.beta_start is not None:
+        buf_updates["beta_start"] = _suggest(trial, f"{prefix}.beta_start", space.beta_start)
+    if not buf_updates:
+        return base_buf_cfg
+    return base_buf_cfg.model_copy(update=buf_updates)
 
 
 def _short_training_cfg(cfg: Config, eval_episodes: int) -> Config:
@@ -108,12 +134,19 @@ def _build_dqn_config(
 
     # ---- Agent overrides ----
     agent_updates: dict = {}
-    if optuna_cfg.agent.lr is not None:
-        agent_updates["lr"] = _suggest(trial, "agent.lr", optuna_cfg.agent.lr)
-    if optuna_cfg.agent.target_update is not None:
-        agent_updates["target_update"] = _suggest(
-            trial, "agent.target_update", optuna_cfg.agent.target_update
-        )
+    a = optuna_cfg.agent
+    for field, key in [
+        (a.lr, "lr"),
+        (a.gamma, "gamma"),
+        (a.eps_end, "eps_end"),
+        (a.eps_decay_steps_card, "eps_decay_steps_card"),
+        (a.eps_decay_steps_trump, "eps_decay_steps_trump"),
+        (a.gradient_clip, "gradient_clip"),
+        (a.batch_size, "batch_size"),
+        (a.target_update, "target_update"),
+    ]:
+        if field is not None:
+            agent_updates[key] = _suggest(trial, f"agent.{key}", field)
     if agent_updates:
         cfg = cfg.model_copy(
             update={"agent": cfg.agent.model_copy(update=agent_updates)}
@@ -129,6 +162,15 @@ def _build_dqn_config(
         cfg = cfg.model_copy(
             update={"training": cfg.training.model_copy(update=training_updates)}
         )
+
+    # ---- Replay buffer overrides ----
+    cfg = cfg.model_copy(
+        update={
+            "replay_buffer": _build_per_buffer_config(
+                trial, "replay_buffer", optuna_cfg.replay_buffer, cfg.replay_buffer
+            )
+        }
+    )
 
     # ---- Network overrides ----
     net_space = optuna_cfg.network
@@ -173,6 +215,10 @@ def _build_ppo_config(
         (a.entropy_coef, "entropy_coef"),
         (a.value_coef, "value_coef"),
         (a.clip_epsilon, "clip_epsilon"),
+        (a.gamma, "gamma"),
+        (a.gae_lambda, "gae_lambda"),
+        (a.rollout_steps, "rollout_steps"),
+        (a.mini_batch_size, "mini_batch_size"),
     ]:
         if field is not None:
             agent_updates[key] = _suggest(trial, f"agent.{key}", field)
@@ -225,6 +271,80 @@ def _dqn_objective(
 
 
 # ---------------------------------------------------------------------------
+# Rainbow config builder
+# ---------------------------------------------------------------------------
+
+
+def _build_rainbow_config(
+    trial: optuna.Trial,
+    base_cfg: Config,
+    optuna_cfg: RainbowOptunaConfig,
+) -> Config:
+    """Apply Optuna-sampled overrides to a Rainbow Config."""
+    cfg = base_cfg.model_copy(deep=True)
+
+    # ---- Agent overrides ----
+    agent_updates: dict = {}
+    a = optuna_cfg.agent
+    for field, key in [
+        (a.lr, "lr"),
+        (a.gamma, "gamma"),
+        (a.n_step, "n_step"),
+        (a.n_atoms, "n_atoms"),
+        (a.target_update, "target_update"),
+        (a.gradient_clip, "gradient_clip"),
+        (a.batch_size, "batch_size"),
+    ]:
+        if field is not None:
+            agent_updates[key] = _suggest(trial, f"agent.{key}", field)
+    if agent_updates:
+        cfg = cfg.model_copy(
+            update={"agent": cfg.agent.model_copy(update=agent_updates)}
+        )
+
+    # ---- Training overrides ----
+    training_updates: dict = {}
+    if optuna_cfg.training.learn_per_episode is not None:
+        training_updates["learn_per_episode"] = _suggest(
+            trial, "training.learn_per_episode", optuna_cfg.training.learn_per_episode
+        )
+    if training_updates:
+        cfg = cfg.model_copy(
+            update={"training": cfg.training.model_copy(update=training_updates)}
+        )
+
+    # ---- Replay buffer overrides ----
+    cfg = cfg.model_copy(
+        update={
+            "replay_buffer": _build_per_buffer_config(
+                trial, "replay_buffer", optuna_cfg.replay_buffer, cfg.replay_buffer
+            )
+        }
+    )
+
+    # ---- Network overrides ----
+    net_space = optuna_cfg.network
+    net_cfg = cfg.network
+    if net_space.trump is not None:
+        net_cfg = net_cfg.model_copy(
+            update={
+                "trump": HeadConfig(
+                    layers=_build_layers(trial, "network.trump", net_space.trump)
+                )
+            }
+        )
+    if net_space.card is not None:
+        net_cfg = net_cfg.model_copy(
+            update={
+                "card": HeadConfig(
+                    layers=_build_layers(trial, "network.card", net_space.card)
+                )
+            }
+        )
+    return cfg.model_copy(update={"network": net_cfg})
+
+
+# ---------------------------------------------------------------------------
 # PPO trial
 # ---------------------------------------------------------------------------
 
@@ -246,6 +366,33 @@ def _ppo_objective(
         opponent,
         n_games=optuna_cfg.study.eval_games,
         team0_label="ppo",
+        team1_label="rule_based",
+    )
+    return result["win_rate"]
+
+
+# ---------------------------------------------------------------------------
+# Rainbow trial
+# ---------------------------------------------------------------------------
+
+
+def _rainbow_objective(
+    trial: optuna.Trial,
+    base_cfg: Config,
+    optuna_cfg: RainbowOptunaConfig,
+    device: torch.device,
+) -> float:
+    cfg = _build_rainbow_config(trial, base_cfg, optuna_cfg)
+    cfg = _short_training_cfg(cfg, optuna_cfg.study.eval_episodes)
+    net = train_rainbow(cfg)
+
+    player = RainbowPlayer(net, device)
+    opponent = RuleBasedAgent()
+    result = run_tournament(
+        player,
+        opponent,
+        n_games=optuna_cfg.study.eval_games,
+        team0_label="rainbow",
         team1_label="rule_based",
     )
     return result["win_rate"]
@@ -276,6 +423,11 @@ def _worker_main(optuna_path: str, trials_per_worker: int) -> None:
 
         def objective(trial):
             return _ppo_objective(trial, base_cfg, optuna_cfg, device)
+    elif agent_type == "rainbow":
+        optuna_cfg = RainbowOptunaConfig.from_yaml(optuna_path)
+
+        def objective(trial):
+            return _rainbow_objective(trial, base_cfg, optuna_cfg, device)
     else:
         raise ValueError(f"Unsupported agent type for Optuna: {agent_type!r}")
 
@@ -309,6 +461,8 @@ def main() -> None:
         optuna_cfg = DQNOptunaConfig.from_yaml(optuna_path)
     elif agent_type == "ppo":
         optuna_cfg = PPOOptunaConfig.from_yaml(optuna_path)
+    elif agent_type == "rainbow":
+        optuna_cfg = RainbowOptunaConfig.from_yaml(optuna_path)
     else:
         raise ValueError(f"Unsupported agent type for Optuna: {agent_type!r}")
 
@@ -349,8 +503,10 @@ def main() -> None:
     fixed_trial = FixedTrial(best.params)
     if agent_type == "dqn":
         best_cfg = _build_dqn_config(fixed_trial, base_cfg, optuna_cfg)
-    else:
+    elif agent_type == "ppo":
         best_cfg = _build_ppo_config(fixed_trial, base_cfg, optuna_cfg)
+    else:
+        best_cfg = _build_rainbow_config(fixed_trial, base_cfg, optuna_cfg)
 
     out_dir = Path("results") / study_cfg.name
     out_dir.mkdir(parents=True, exist_ok=True)

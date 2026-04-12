@@ -57,7 +57,34 @@ class PPOAgentConfig(BaseModel):
     max_grad_norm: float = 0.5
 
 
+class RainbowAgentConfig(BaseModel):
+    """Hyperparameters for Rainbow DQN (Double + PER + Dueling + Noisy + C51 + n-step)."""
+
+    type: Literal["rainbow"] = "rainbow"
+
+    # Discount
+    gamma: float = 0.99
+
+    # Multi-step returns (only applied to card play; trump is always 1-step + done)
+    n_step: int = 3
+
+    # C51 distributional RL
+    n_atoms: int = 51
+    v_min: float = -1.5  # covers card trick rewards ±~0.23 × 9 + terminal ±0.5
+    v_max: float = 1.5
+
+    # Optimizer (Adam with tuned eps from the Rainbow paper)
+    lr: float = 6.25e-5
+    gradient_clip: float = 10.0
+
+    # Training schedule
+    batch_size: int = 256
+    target_update: int = 200  # gradient steps between hard target copies
+    min_buffer_size: int = 3000
+    min_buffer_size_trump: int = 1000
+
+
 AgentConfig = Annotated[
-    Union[DQNAgentConfig, PPOAgentConfig],
+    Union[DQNAgentConfig, PPOAgentConfig, RainbowAgentConfig],
     Field(discriminator="type"),
 ]

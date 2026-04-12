@@ -9,6 +9,7 @@ build_head(in_features, cfg, out_features)   MLP head with optional residual lay
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torchrl.modules import NoisyLinear
 
 from jass.config.network import HeadConfig
 
@@ -21,6 +22,9 @@ class _HeadLayer(nn.Module):
 
         h      = ReLU((LayerNorm ∘ Linear)(x))
         output = h + proj(x)   if residual else h
+
+    When ``noisy=True`` the main linear is replaced with NoisyLinear (Rainbow).
+    The skip projection is always a plain linear (it carries no action signal).
     """
 
     def __init__(
@@ -29,9 +33,15 @@ class _HeadLayer(nn.Module):
         out_features: int,
         layer_norm: bool,
         residual: bool,
+        noisy: bool = False,
     ) -> None:
         super().__init__()
-        self.linear = nn.Linear(in_features, out_features)
+        self.linear = (
+            NoisyLinear(in_features, out_features, std_init=0.5)
+            if noisy
+            else nn.Linear(in_features, out_features)
+        )
+        self._noisy = noisy
         self.norm = nn.LayerNorm(out_features) if layer_norm else nn.Identity()
         self.residual = residual
         self.skip_proj = (
@@ -39,6 +49,10 @@ class _HeadLayer(nn.Module):
             if (residual and in_features != out_features)
             else None
         )
+
+    def reset_noise(self) -> None:
+        if self._noisy:
+            self.linear.reset_noise()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         h = F.relu(self.norm(self.linear(x)))

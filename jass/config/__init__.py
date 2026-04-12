@@ -1,5 +1,10 @@
 from jass.config.base import Config
-from jass.config.agent import DQNAgentConfig, AgentConfig
+from jass.config.agent import (
+    DQNAgentConfig,
+    PPOAgentConfig,
+    RainbowAgentConfig,
+    AgentConfig,
+)
 from jass.config.network import (
     QNetworkConfig,
     ActorCriticNetworkConfig,
@@ -9,6 +14,7 @@ from jass.config.network import (
 from jass.config.optuna import (
     DQNOptunaConfig,
     PPOOptunaConfig,
+    RainbowOptunaConfig,
     FloatParam,
     IntParam,
     CategoricalParam,
@@ -26,6 +32,8 @@ __all__ = [
     "Config",
     "AgentConfig",
     "DQNAgentConfig",
+    "PPOAgentConfig",
+    "RainbowAgentConfig",
     "QNetworkConfig",
     "ActorCriticNetworkConfig",
     "HeadConfig",
@@ -37,6 +45,7 @@ __all__ = [
     "CategoricalParam",
     "SearchParam",
     "LayersSearchSpace",
+    "RainbowOptunaConfig",
     "PERBufferConfig",
     "UniformBufferConfig",
     "ReplayBufferConfig",

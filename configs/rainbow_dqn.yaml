@@ -1,0 +1,58 @@
+# Rainbow DQN (Double + PER + Dueling + NoisyNet + C51 + n-step)
+# Run: python -m jass.training.train configs/rainbow_dqn.yaml
+
+training:
+  device: cpu           # cpu | cuda | mps
+  seed: 42
+  episodes: 10000000
+  opponent_pool: 20
+  opponent_update: 500
+  log_interval: 500
+  save_interval: 200000
+  checkpoint_dir: checkpoints/rainbow_dqn
+  learn_per_episode: 4
+  num_envs: 8
+  checkpoint: null
+  mlflow_experiment: jass-rainbow-dqn
+  mlflow_run_name: null
+
+replay_buffer:
+  type: per
+  capacity_trump: 30000
+  capacity_card: 300000
+  alpha: 0.5 # slightly lower than DQN-PER; C51 loss is already well-shaped
+  beta_start: 0.4
+  beta_steps: 500000
+  eps: 1.0e-6
+
+agent:
+  type: rainbow
+  gamma: 0.99
+  n_step: 3
+  n_atoms: 51
+  v_min: -1.5
+  v_max: 1.5
+  lr: 6.25e-5
+  gradient_clip: 10.0
+  batch_size: 256
+  target_update: 8000
+  min_buffer_size: 1000
+  min_buffer_size_trump: 100
+
+network:
+  trump:
+    layers:
+      - units: 64
+        layer_norm: false
+        residual: true
+      - units: 64
+        layer_norm: false
+        residual: true
+  card:
+    layers:
+      - units: 512
+        layer_norm: true
+        residual: true
+      - units: 512
+        layer_norm: true
+        residual: true
