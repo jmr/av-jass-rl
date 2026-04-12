@@ -94,6 +94,20 @@ class AlphaZeroAgentConfig(BaseModel):
     n_sims: int = 100    # MCTS simulations per world
     c_puct: float = 1.0  # PUCT exploration constant
 
+    # Dirichlet exploration noise added to root priors during self-play.
+    # Prevents the search from always following the same paths early in training.
+    # Set dirichlet_alpha=0 to disable.
+    # Rule of thumb: alpha ≈ 10 / avg_legal_moves. Jass card play has ~8 legal
+    # moves on average, so 0.3 is a reasonable starting point.
+    dirichlet_alpha: float = 0.3
+    dirichlet_eps: float = 0.25    # fraction of noise mixed into root priors
+
+    # Temperature scheduling: use sampling (τ=1) for the first N moves of each
+    # game to ensure diverse training data, then switch to argmax (τ→0).
+    # A Jass game has ~38 total decisions (2 trump + 36 card); 20 covers the
+    # first half where early exploration matters most.
+    temperature_moves: int = 20
+
     # Self-play collection
     games_per_iter: int = 50       # games to play before each training phase
 

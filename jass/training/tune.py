@@ -37,6 +37,7 @@ import yaml
 from jass.config.base import Config
 from jass.config.network import HeadConfig, LayerConfig
 from jass.config.optuna import (
+    AlphaZeroOptunaConfig,
     CategoricalParam,
     DQNOptunaConfig,
     FloatParam,
@@ -47,9 +48,10 @@ from jass.config.optuna import (
     RainbowOptunaConfig,
     SearchParam,
 )
-from jass.evaluation.evaluation_agents import DQNPlayer, PPOPlayer, RainbowPlayer
+from jass.evaluation.evaluation_agents import AlphaZeroPlayer, DQNPlayer, PPOPlayer, RainbowPlayer
 from jass.evaluation.rule_based_agent import RuleBasedAgent
 from jass.evaluation.tournament import run_tournament
+from jass.training.train_az import train as train_az
 from jass.training.train_dqn import train as train_dqn
 from jass.training.train_ppo import train as train_ppo
 from jass.training.train_rainbow import train as train_rainbow
@@ -345,6 +347,65 @@ def _build_rainbow_config(
 
 
 # ---------------------------------------------------------------------------
+# AlphaZero config builder
+# ---------------------------------------------------------------------------
+
+
+def _build_az_config(
+    trial: optuna.Trial,
+    base_cfg: Config,
+    optuna_cfg: AlphaZeroOptunaConfig,
+) -> Config:
+    """Apply Optuna-sampled overrides to an AlphaZero Config."""
+    cfg = base_cfg.model_copy(deep=True)
+
+    # ---- Agent overrides ----
+    agent_updates: dict = {}
+    a = optuna_cfg.agent
+    for field, key in [
+        (a.lr, "lr"),
+        (a.weight_decay, "weight_decay"),
+        (a.gradient_clip, "gradient_clip"),
+        (a.batch_size, "batch_size"),
+        (a.train_steps_per_iter, "train_steps_per_iter"),
+        (a.K, "K"),
+        (a.n_sims, "n_sims"),
+        (a.c_puct, "c_puct"),
+        (a.dirichlet_alpha, "dirichlet_alpha"),
+        (a.dirichlet_eps, "dirichlet_eps"),
+        (a.temperature_moves, "temperature_moves"),
+        (a.games_per_iter, "games_per_iter"),
+    ]:
+        if field is not None:
+            agent_updates[key] = _suggest(trial, f"agent.{key}", field)
+    if agent_updates:
+        cfg = cfg.model_copy(
+            update={"agent": cfg.agent.model_copy(update=agent_updates)}
+        )
+
+    # ---- Network overrides ----
+    net_space = optuna_cfg.network
+    net_cfg = cfg.network
+    if net_space.trump is not None:
+        net_cfg = net_cfg.model_copy(
+            update={
+                "trump": HeadConfig(
+                    layers=_build_layers(trial, "network.trump", net_space.trump)
+                )
+            }
+        )
+    if net_space.card is not None:
+        net_cfg = net_cfg.model_copy(
+            update={
+                "card": HeadConfig(
+                    layers=_build_layers(trial, "network.card", net_space.card)
+                )
+            }
+        )
+    return cfg.model_copy(update={"network": net_cfg})
+
+
+# ---------------------------------------------------------------------------
 # PPO trial
 # ---------------------------------------------------------------------------
 
@@ -399,6 +460,39 @@ def _rainbow_objective(
 
 
 # ---------------------------------------------------------------------------
+# AlphaZero trial
+# ---------------------------------------------------------------------------
+
+
+def _az_objective(
+    trial: optuna.Trial,
+    base_cfg: Config,
+    optuna_cfg: AlphaZeroOptunaConfig,
+    device: torch.device,
+) -> float:
+    cfg = _build_az_config(trial, base_cfg, optuna_cfg)
+    cfg = _short_training_cfg(cfg, optuna_cfg.study.eval_episodes)
+    net = train_az(cfg)
+
+    player = AlphaZeroPlayer(
+        net,
+        device,
+        K=cfg.agent.K,
+        n_sims=cfg.agent.n_sims,
+        c_puct=cfg.agent.c_puct,
+    )
+    opponent = RuleBasedAgent()
+    result = run_tournament(
+        player,
+        opponent,
+        n_games=optuna_cfg.study.eval_games,
+        team0_label="az",
+        team1_label="rule_based",
+    )
+    return result["win_rate"]
+
+
+# ---------------------------------------------------------------------------
 # Worker entry point (module-level so it is picklable for ProcessPoolExecutor)
 # ---------------------------------------------------------------------------
 
@@ -428,6 +522,11 @@ def _worker_main(optuna_path: str, trials_per_worker: int) -> None:
 
         def objective(trial):
             return _rainbow_objective(trial, base_cfg, optuna_cfg, device)
+    elif agent_type == "az":
+        optuna_cfg = AlphaZeroOptunaConfig.from_yaml(optuna_path)
+
+        def objective(trial):
+            return _az_objective(trial, base_cfg, optuna_cfg, device)
     else:
         raise ValueError(f"Unsupported agent type for Optuna: {agent_type!r}")
 
@@ -463,6 +562,8 @@ def main() -> None:
         optuna_cfg = PPOOptunaConfig.from_yaml(optuna_path)
     elif agent_type == "rainbow":
         optuna_cfg = RainbowOptunaConfig.from_yaml(optuna_path)
+    elif agent_type == "az":
+        optuna_cfg = AlphaZeroOptunaConfig.from_yaml(optuna_path)
     else:
         raise ValueError(f"Unsupported agent type for Optuna: {agent_type!r}")
 
@@ -477,6 +578,7 @@ def main() -> None:
         direction=study_cfg.direction,
         storage=study_cfg.storage,
         load_if_exists=True,
+        sampler=optuna.samplers.TPESampler(seed=base_cfg.training.seed),
     )
 
     n_jobs = study_cfg.n_jobs
@@ -505,14 +607,45 @@ def main() -> None:
         best_cfg = _build_dqn_config(fixed_trial, base_cfg, optuna_cfg)
     elif agent_type == "ppo":
         best_cfg = _build_ppo_config(fixed_trial, base_cfg, optuna_cfg)
-    else:
+    elif agent_type == "rainbow":
         best_cfg = _build_rainbow_config(fixed_trial, base_cfg, optuna_cfg)
+    else:
+        best_cfg = _build_az_config(fixed_trial, base_cfg, optuna_cfg)
 
     out_dir = Path("results") / study_cfg.name
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "config.yaml"
     with open(out_path, "w") as f:
         yaml.dump(best_cfg.model_dump(), f, default_flow_style=False, sort_keys=False)
+
+    print(f"\nBest trial #{best.number}  value={best.value:.4f}")
+    print(f"Best config saved → {out_path}")
+    print("Starting final training with best hyperparameters on full schedule...")
+
+    # best_cfg is built from base_cfg (full episodes/save_interval/log_interval),
+    # not from _short_training_cfg, so the training schedule is already correct.
+    # We only override the checkpoint dir and mlflow identifiers so the final run
+    # is clearly separated from trial artefacts.
+    final_cfg = best_cfg.model_copy(
+        update={
+            "training": best_cfg.training.model_copy(
+                update={
+                    "checkpoint_dir": str(out_dir / "checkpoints"),
+                    "mlflow_experiment": f"{study_cfg.name}-final",
+                    "mlflow_run_name": f"best-trial-{best.number}",
+                }
+            )
+        }
+    )
+
+    if agent_type == "dqn":
+        train_dqn(final_cfg)
+    elif agent_type == "ppo":
+        train_ppo(final_cfg)
+    elif agent_type == "rainbow":
+        train_rainbow(final_cfg)
+    else:
+        train_az(final_cfg)
 
 
 if __name__ == "__main__":

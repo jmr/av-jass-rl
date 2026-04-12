@@ -189,7 +189,7 @@ At game end, $z$ is filled in retroactively for all stored transitions:
 
 $$z_p = \text{sign}(p) \cdot \frac{\text{score}[0] - \text{score}[1]}{157}, \quad \text{sign}(p) = \begin{cases} +1 & p \in \{0, 2\} \\ -1 & p \in \{1, 3\} \end{cases}$$
 
-All 4 players contribute transitions because the network is trained to play from any seat (enabled by the relative observation encoding).
+All 4 players contribute transitions because the network is trained to play from any seat (enabled by the relative observation encoding) — unlike DQN/PPO/Rainbow where only the controlled team's experience is collected, here all 4 seats run the same network so every decision is a valid training example, yielding 4× more data per game.
 
 ### Training objective
 
@@ -215,6 +215,70 @@ for each iteration:
 
 There is no explicit opponent pool or target network. The replay buffer already provides temporal decorrelation between data collection and gradient updates.
 
+---
+
+## Dirichlet noise
+
+**Problem: the feedback loop can collapse.**
+
+The positive feedback loop (better network → better MCTS → better targets) can also become a trap. If the network assigns a very small prior $P(s, a) \approx 0$ to some action $a$, MCTS will almost never select it — the PUCT exploration term $c \cdot P(s,a) \cdot \sqrt{N_s} / (1 + N_{sa})$ is close to zero for small $P$. The action then stays unvisited, never appears in the visit-count target $\pi$, and the network never gets a gradient signal to update its prior. The network is stuck in a self-confirming loop where it never learns whether that action is actually good.
+
+**Solution: inject random noise at the root.**
+
+Before each self-play game, Dirichlet noise is mixed into the root priors:
+
+$$\tilde{P}(s_0, a) = (1 - \varepsilon) \cdot P(s_0, a) + \varepsilon \cdot \eta_a, \quad \eta \sim \text{Dir}(\alpha \cdot \mathbf{1})$$
+
+where:
+- $P(s_0, a)$ is the network's policy prior at the root.
+- $\eta_a$ is a sample from a symmetric Dirichlet distribution with concentration $\alpha$.
+- $\varepsilon$ (`dirichlet_eps = 0.25`) controls how much of the distribution is replaced by noise.
+
+The Dirichlet distribution is a distribution *over probability distributions* — it produces vectors that sum to 1 and are non-negative, making it the natural choice for mixing into priors. With $\alpha < 1$ (the typical setting), the distribution concentrates mass on a few random actions per sample, injecting *structured* noise rather than uniform noise.
+
+**Choosing $\alpha$:** The rule of thumb is $\alpha \approx 10 / \bar{n}$ where $\bar{n}$ is the average number of legal moves. For Jass card play $\bar{n} \approx 8$, giving $\alpha \approx 0.3$. Small $\alpha$ produces sparse, spiky noise (one or two actions get elevated priors per draw); large $\alpha$ approaches uniform noise.
+
+**Why only at the root?** The noise serves exploration at the decision point the agent actually makes. Deeper in the tree the network's priors are still used unmodified — this keeps the search coherent deeper than the first move while ensuring the agent at least *tries* each legal action occasionally during training.
+
+**Training vs evaluation:** Noise is only applied when `training=True` is passed to `get_policy()`. During evaluation tournaments, the agent uses the raw network priors — this gives deterministic, strongest-possible play. The `AlphaZeroPIMC._card_policy` method passes `alpha if training else 0.0` to `_run_mcts_az`.
+
+---
+
+## Temperature scheduling
+
+**Problem: self-play data can become too uniform or too peaked.**
+
+The MCTS visit-count policy $\pi$ is used both to select an action and as a training target. If we always take $\text{argmax}(\pi)$ (greedy), two problems arise:
+
+1. **Insufficient exploration:** the agent never tries suboptimal moves and never generates training data about what happens after those moves.
+2. **Degenerate targets:** $\pi$ becomes a near-one-hot vector, providing almost no richer signal than supervised learning on a single action.
+
+If we always sample from $\pi$ (stochastic), the game quality degrades in the late game where randomness can throw away a winning position, and the resulting $z$ labels become noisy.
+
+**Solution: temperature scheduling.**
+
+A temperature parameter $\tau$ interpolates between sampling and greedy:
+
+$$a \sim \pi^{1/\tau} \quad (\text{normalised})$$
+
+- $\tau = 1$: sample directly from $\pi$ — full diversity, each action's frequency proportional to its visit count.
+- $\tau \to 0$: equivalent to $\text{argmax}(\pi)$ — always pick the most-visited action.
+
+In practice we use a step schedule rather than a continuous temperature:
+
+$$\tau = \begin{cases} 1 & \text{if } t < T \\ 0 & \text{if } t \geq T \end{cases}$$
+
+where $t$ is the decision index (counting both trump and card decisions from the start of the game) and $T$ = `temperature_moves`. The implementation tracks `move_num` per game and samples when `move_num < agent_cfg.temperature_moves`, otherwise takes greedy.
+
+**Why this schedule works:**
+
+- **Early game ($t < T$):** Many decisions remain, so random variation early on produces meaningfully different game trajectories, filling the replay buffer with diverse states. The MCTS visit-count vector $\pi$ is still a soft target that captures the relative quality of all legal actions — the network sees a richer training signal than a single chosen move would provide.
+- **Late game ($t \geq T$):** Fewer decisions remain and the game outcome is increasingly determined. Greedy play here maximises the quality of the game outcome $z$ (the label for all transitions), reducing label noise. It also ensures the agent practices committing correctly under pressure rather than making random late-game mistakes.
+
+**A Jass game has approximately 38 decisions** (2 trump + 36 card plays, split across 4 players). The default `temperature_moves = 20` covers roughly the first half of the game.
+
+---
+
 ### Why MCTS targets are better than raw policy targets
 
 The policy head starts with random weights. Its initial $P(s, a)$ is nearly uniform. But even with a bad prior, MCTS with a *good value function* will eventually find strong moves — it just needs more simulations. As the network trains:
@@ -233,6 +297,9 @@ This positive feedback loop is what AlphaZero relies on, and it is why training 
 | $K$ | 8 | Worlds per card decision. Lower than plain PIMC because network value > random rollout. |
 | `n_sims` | 100 | MCTS simulations per world. |
 | $c$ | 1.0 | PUCT constant. Smaller than UCB1's $\sqrt{2}$ because the prior already guides exploration. |
+| `dirichlet_alpha` | 0.3 | Dirichlet concentration for root noise. 0 = disabled (evaluation). Rule of thumb: $10 / \bar{n}$. |
+| `dirichlet_eps` | 0.25 | Fraction of the root prior replaced by Dirichlet noise during training. |
+| `temperature_moves` | 20 | Number of decisions per game where actions are sampled (τ=1). After this, greedy (τ→0). |
 | `games_per_iter` | 50 | Self-play games between each training phase. |
 | `train_steps_per_iter` | 200 | Gradient steps per training phase. |
 | `min_buffer_size` | 5 000 | Buffer must reach this size before training begins. |

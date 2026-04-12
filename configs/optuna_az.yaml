@@ -1,0 +1,67 @@
+# Optuna hyperparameter search for AlphaZero PIMC
+# Run: python -m jass.training.tune configs/optuna_az.yaml
+
+base_config: configs/az.yaml
+
+study:
+  name: jass-az-optuna
+  n_trials: 100
+  direction: maximize
+  eval_episodes: 300
+  eval_games: 300
+  storage: sqlite:///optuna_az.db
+  n_jobs: 1               # AlphaZero uses GPU/network — single-job recommended
+
+agent:
+  lr:
+    type: float
+    low: 1.0e-4
+    high: 1.0e-2
+    log: true
+  weight_decay:
+    type: float
+    low: 1.0e-5
+    high: 1.0e-3
+    log: true
+  c_puct:
+    type: float
+    low: 0.5
+    high: 2.0
+  dirichlet_alpha:
+    type: float
+    low: 0.1
+    high: 0.5
+  train_steps_per_iter:
+    type: int
+    low: 100
+    high: 500
+    step: 50
+  temperature_moves:
+    type: int
+    low: 5
+    high: 30
+
+network:
+  trump:
+    n_layers:
+      type: int
+      low: 1
+      high: 4
+    units:
+      type: categorical
+      choices: [64, 128, 256]
+    layer_norm:
+      type: categorical
+      choices: [true, false]
+
+  card:
+    n_layers:
+      type: int
+      low: 2
+      high: 5
+    units:
+      type: categorical
+      choices: [256, 512, 1024]
+    layer_norm:
+      type: categorical
+      choices: [true, false]

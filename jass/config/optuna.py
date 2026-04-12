@@ -208,3 +208,33 @@ class RainbowOptunaConfig(BaseModel):
     def from_yaml(cls, path: str | Path) -> "RainbowOptunaConfig":
         with open(path) as f:
             return cls.model_validate(yaml.safe_load(f))
+
+
+# ---- AlphaZero ----
+class AlphaZeroAgentSearchSpace(BaseModel):
+    lr: SearchParam | None = None
+    weight_decay: SearchParam | None = None
+    gradient_clip: SearchParam | None = None
+    batch_size: SearchParam | None = None
+    train_steps_per_iter: SearchParam | None = None
+    K: SearchParam | None = None
+    n_sims: SearchParam | None = None
+    c_puct: SearchParam | None = None
+    dirichlet_alpha: SearchParam | None = None
+    dirichlet_eps: SearchParam | None = None
+    temperature_moves: SearchParam | None = None
+    games_per_iter: SearchParam | None = None
+
+
+class AlphaZeroOptunaConfig(BaseModel):
+    """Optuna search config for AlphaZero PIMC. ``base_config`` points to the base YAML."""
+
+    base_config: str
+    study: StudyConfig = Field(default_factory=StudyConfig)
+    agent: AlphaZeroAgentSearchSpace = Field(default_factory=AlphaZeroAgentSearchSpace)
+    network: DQNNetworkSearchSpace = Field(default_factory=DQNNetworkSearchSpace)
+
+    @classmethod
+    def from_yaml(cls, path: str | Path) -> "AlphaZeroOptunaConfig":
+        with open(path) as f:
+            return cls.model_validate(yaml.safe_load(f))

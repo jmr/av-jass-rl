@@ -1,0 +1,65 @@
+# AlphaZero PIMC — network-guided MCTS + self-play training
+# Run: python -m jass.training.train configs/az.yaml
+
+training:
+  device: cpu           # cpu | cuda | mps
+  seed: 42
+  episodes: 5000        # iterations (each = games_per_iter self-play games)
+  opponent_pool: 0      # unused by AlphaZero (pure self-play)
+  opponent_update: 0    # unused
+  log_interval: 10
+  save_interval: 100
+  checkpoint_dir: checkpoints/az
+  learn_per_episode: 1  # unused by AlphaZero (train_steps_per_iter controls this)
+  num_envs: 1           # AlphaZero is single-env sequential
+  checkpoint: null
+  mlflow_experiment: jass-alphazero
+  mlflow_run_name: null
+
+agent:
+  type: az
+
+  # MCTS search budget
+  K: 20                  # worlds sampled per card decision
+  n_sims: 50           # MCTS simulations per world (25 >> random rollout quality; network value is accurate)
+  c_puct: 1.0           # PUCT exploration constant
+
+  # Dirichlet noise at root (training only — disabled during evaluation)
+  dirichlet_alpha: 0.3  # ≈ 10 / avg_legal_moves (≈8 for card play)
+  dirichlet_eps: 0.25   # fraction of noise mixed into root priors
+
+  # Temperature scheduling: sample from π for first N decisions per game,
+  # then switch to argmax. 
+  temperature_moves: 10
+
+  # Self-play schedule
+  games_per_iter: 50    # games to play before each training phase
+
+  # Optimiser
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  gradient_clip: 1.0
+
+  # Training schedule
+  batch_size: 512
+  train_steps_per_iter: 200
+  min_buffer_size: 5000
+  buffer_capacity: 500000
+
+network:
+  trump:
+    layers:
+      - units: 64
+        layer_norm: true
+        residual: false
+      - units: 64
+        layer_norm: true
+        residual: false
+  card:
+    layers:
+      - units: 512
+        layer_norm: true
+        residual: true
+      - units: 512
+        layer_norm: true
+        residual: true

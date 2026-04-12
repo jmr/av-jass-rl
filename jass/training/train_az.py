@@ -74,22 +74,27 @@ def _play_game(
 
     obs, info = env.reset()
     pending: list[tuple] = []  # (obs, pi, mask, phase, player)
+    move_num = 0  # counts decisions (trump + card) for temperature scheduling
 
     while True:
         player = info["current_player"]
         phase = info["phase"]
         mask = info["action_mask"]
 
-        pi, greedy_action = agent.get_policy(obs, mask, phase)
+        pi, greedy_action = agent.get_policy(obs, mask, phase, training=True)
 
-        # Temperature controls exploration: at τ=1 sample from the full
-        # visit-count distribution; at τ=0 always pick the greedy action.
-        if temperature > 0:
+        # Temperature scheduling: sample from π for the first `temperature_moves`
+        # decisions to generate diverse training data, then switch to argmax.
+        # The threshold applies to the raw external temperature arg too — callers
+        # can override with temperature=0.0 to force greedy play (e.g. evaluation).
+        use_temperature = temperature > 0 and move_num < agent_cfg.temperature_moves
+        if use_temperature:
             action = int(torch.multinomial(pi.clamp(min=1e-8), 1).item())
         else:
             action = greedy_action
 
         pending.append((obs.clone(), pi.clone(), mask.clone(), phase, player))
+        move_num += 1
 
         obs, _reward, terminated, _truncated, info = env.step(action)
 

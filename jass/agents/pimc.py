@@ -482,106 +482,139 @@ def _moves_to_mask(moves: list, engine: JassEngine) -> torch.Tensor:
     return mask
 
 
-def _run_mcts_az(
-    engine: JassEngine,
+def _run_mcts_az_batched(
+    engines: list,
     n_sims: int,
     c: float,
     net: "AlphaZeroNetwork",
     device: torch.device,
-) -> _MCTSNode:
-    """MCTS guided by an AlphaZeroNetwork — no random rollouts.
+    dirichlet_alpha: float = 0.0,
+    dirichlet_eps: float = 0.25,
+) -> list:
+    """Run MCTS on K worlds simultaneously, batching all network evaluations.
 
-    Two differences from the plain _run_mcts:
+    The core bottleneck of running K sequential worlds is that each node
+    expansion triggers a batch-size-1 forward pass.  PyTorch's per-call
+    overhead dominates actual compute at that batch size.
 
-    1.  Expansion uses PUCT instead of UCB1.
-        The network's policy prior P(s, a) is evaluated at each newly
-        expanded node and stored in child_priors so that subsequent
-        expansions from that node use the correct per-action prior.
+    This function runs all K worlds in lockstep: per simulation step, every
+    world does its selection phase (pure Python, cheap), then all K pending
+    expansions are stacked into a single forward pass of batch size ≤ K.
 
-    2.  Value at leaf comes from net.value() instead of _rollout_value().
-        A single forward pass replaces a full random game simulation,
-        making each simulation much cheaper and allowing smaller K and
-        n_sims budgets while achieving better estimates.
+    Result: from K × (1 + n_sims) forward passes (batch 1) down to
+    (1 + n_sims) forward passes (batch ≤ K) — a ~K× reduction in forward-pass
+    overhead, which is the dominant cost.
 
-    Note: no ProcessPoolExecutor — PyTorch models cannot be pickled
-    across process boundaries without extra machinery.  K worlds are
-    run sequentially by AlphaZeroPIMC, which is fast enough because
-    network inference is far cheaper than multi-step random rollouts.
+    Returns a list of K root nodes, one per world (same as calling _run_mcts_az
+    K times but much faster).
     """
-    valid_moves = engine.get_valid_moves(engine.current_player)
-    root = _MCTSNode(valid_moves)
+    K = len(engines)
 
-    # Evaluate the network at the root to initialise child priors.
-    # We do this once before the simulation loop so the very first
-    # PUCT scores are already informative rather than uniform.
-    root_obs = engine.get_state_for_choice(engine.current_player).unsqueeze(0).to(device)
-    root_mask = _moves_to_mask(valid_moves, engine).unsqueeze(0).to(device)
+    # ── Root initialisation ──────────────────────────────────────────────────
+    # Create one root per world and batch-evaluate all root priors in one shot.
+    roots = [_MCTSNode(eng.get_valid_moves(eng.current_player)) for eng in engines]
+
+    obs_batch = torch.stack([
+        eng.get_state_for_choice(eng.current_player) for eng in engines
+    ]).to(device)
+    mask_batch = torch.stack([
+        _moves_to_mask(eng.get_valid_moves(eng.current_player), eng) for eng in engines
+    ]).to(device)
+
     with torch.no_grad():
-        root_priors = net.policy_probs(root_obs, Phase.CARD, root_mask).squeeze(0)
-    for card in valid_moves:
-        root.child_priors[card] = float(root_priors[engine.card_to_idx(card)])
+        root_priors_batch = net.policy_probs(obs_batch, Phase.CARD, mask_batch)
 
-    for _ in range(n_sims):
-        node = root
-        sim = engine.clone()
-        path = [root]
-
-        # ── SELECTION ──────────────────────────────────────────────────────
-        # Walk down using PUCT until we hit an unexpanded node or terminal.
-        while not node.untried and node.children and not _is_terminal(sim):
-            card, node = node.best_child_puct(node.visits, c)
-            _apply_card(sim, card)
-            path.append(node)
-
-        # ── EXPANSION ──────────────────────────────────────────────────────
-        if node.untried and not _is_terminal(sim):
-            card = node.untried.pop(random.randrange(len(node.untried)))
-            # Retrieve the prior the parent stored for this action.
-            # Fall back to uniform if child_priors was not set (shouldn't happen
-            # for root, but can occur for deeper nodes before their first visit).
-            child_prior = node.child_priors.get(card, 1.0 / max(len(node.untried) + 1, 1))
-            _apply_card(sim, card)
-
-            new_valid = (
-                sim.get_valid_moves(sim.current_player) if not _is_terminal(sim) else []
-            )
-            child = _MCTSNode(new_valid, prior=child_prior)
-            node.children[card] = child
-            path.append(child)
-
-            if not _is_terminal(sim):
-                # Evaluate network at the new leaf:
-                #   - policy priors → stored in child.child_priors for future expansions
-                #   - value → replaces the random rollout
-                # get_state_for_choice uses sim.current_player so the observation
-                # is always from the perspective of whoever moves next.
-                child_obs = (
-                    sim.get_state_for_choice(sim.current_player).unsqueeze(0).to(device)
+    for k, (root, eng) in enumerate(zip(roots, engines)):
+        valid_moves = eng.get_valid_moves(eng.current_player)
+        root_priors = root_priors_batch[k]
+        if dirichlet_alpha > 0.0 and valid_moves:
+            noise = torch.distributions.Dirichlet(
+                torch.full((len(valid_moves),), dirichlet_alpha)
+            ).sample()
+            for i, card in enumerate(valid_moves):
+                p = float(root_priors[eng.card_to_idx(card)])
+                root.child_priors[card] = (
+                    (1.0 - dirichlet_eps) * p + dirichlet_eps * noise[i].item()
                 )
-                child_mask = _moves_to_mask(new_valid, sim).unsqueeze(0).to(device)
-                with torch.no_grad():
-                    child_logits, value_t = net(child_obs, Phase.CARD)
-                    # Mask logits before softmax so illegal actions get prob 0.
-                    child_logits_masked = child_logits.masked_fill(
-                        ~child_mask.bool(), float("-inf")
-                    )
-                    child_priors_t = torch.softmax(child_logits_masked, dim=-1).squeeze(0)
-                    # value is team-0 advantage (same convention as _rollout_value)
-                    value = value_t.item()
+        else:
+            for card in valid_moves:
+                root.child_priors[card] = float(root_priors[eng.card_to_idx(card)])
+
+    # ── n_sims simulation steps in lockstep across all K worlds ─────────────
+    for _ in range(n_sims):
+        # pending_eval: worlds that expanded a non-terminal child → need network
+        # terminal_paths: worlds that hit a terminal → backprop now with scores
+        pending_eval: list[tuple] = []   # (path, child, sim, new_valid)
+        terminal_paths: list[tuple] = [] # (path, value)
+
+        for k in range(K):
+            node = roots[k]
+            sim = engines[k].clone()
+            path = [roots[k]]
+
+            # ── Selection ────────────────────────────────────────────────
+            while not node.untried and node.children and not _is_terminal(sim):
+                card, node = node.best_child_puct(node.visits, c)
+                _apply_card(sim, card)
+                path.append(node)
+
+            # ── Expansion ────────────────────────────────────────────────
+            if node.untried and not _is_terminal(sim):
+                card = node.untried.pop(random.randrange(len(node.untried)))
+                child_prior = node.child_priors.get(
+                    card, 1.0 / max(len(node.untried) + 1, 1)
+                )
+                _apply_card(sim, card)
+                new_valid = (
+                    sim.get_valid_moves(sim.current_player)
+                    if not _is_terminal(sim) else []
+                )
+                child = _MCTSNode(new_valid, prior=child_prior)
+                node.children[card] = child
+                path.append(child)
+
+                if _is_terminal(sim):
+                    value = (sim.team_scores[0] - sim.team_scores[1]) / 157.0
+                    terminal_paths.append((path, value))
+                else:
+                    pending_eval.append((path, child, sim, new_valid))
+            else:
+                # Terminal reached during selection (no expansion possible)
+                value = (sim.team_scores[0] - sim.team_scores[1]) / 157.0
+                terminal_paths.append((path, value))
+
+        # ── Backprop terminal paths immediately ───────────────────────────
+        for path, value in terminal_paths:
+            for n in path:
+                n.visits += 1
+                n.value += value
+
+        # ── Batch-evaluate all pending expansions ─────────────────────────
+        if pending_eval:
+            obs_b = torch.stack([
+                sim.get_state_for_choice(sim.current_player)
+                for _, _, sim, _ in pending_eval
+            ]).to(device)
+            mask_b = torch.stack([
+                _moves_to_mask(new_valid, sim)
+                for _, _, sim, new_valid in pending_eval
+            ]).to(device)
+
+            with torch.no_grad():
+                logits_b, value_b = net(obs_b, Phase.CARD)
+                logits_masked = logits_b.masked_fill(~mask_b.bool(), float("-inf"))
+                priors_b = torch.softmax(logits_masked, dim=-1)
+
+            for i, (path, child, sim, new_valid) in enumerate(pending_eval):
+                value = value_b[i].item()
+                child_priors_t = priors_b[i]
                 for mv in new_valid:
                     child.child_priors[mv] = float(child_priors_t[sim.card_to_idx(mv)])
-            else:
-                value = (sim.team_scores[0] - sim.team_scores[1]) / 157.0
-        else:
-            # Terminal state reached during selection — use actual scores.
-            value = (sim.team_scores[0] - sim.team_scores[1]) / 157.0
+                for n in path:
+                    n.visits += 1
+                    n.value += value
 
-        # ── BACKPROPAGATION ────────────────────────────────────────────────
-        for n in path:
-            n.visits += 1
-            n.value += value
-
-    return root
+    return roots
 
 
 # ---------------------------------------------------------------------------
@@ -624,6 +657,8 @@ class AlphaZeroPIMC:
         n_sims: int = 100,
         c: float = 1.0,
         device: torch.device = torch.device("cpu"),
+        dirichlet_alpha: float = 0.0,
+        dirichlet_eps: float = 0.25,
     ) -> None:
         self.net = net
         self.env = env
@@ -631,33 +666,49 @@ class AlphaZeroPIMC:
         self.n_sims = n_sims
         self.c = c
         self.device = device
+        self.dirichlet_alpha = dirichlet_alpha
+        self.dirichlet_eps = dirichlet_eps
 
     def get_policy(
         self,
         obs: torch.Tensor,
         mask: torch.Tensor,
         phase: Phase,
+        training: bool = False,
     ) -> tuple[torch.Tensor, int]:
         """Return (π, action) where π is the normalised visit-count vector.
 
         π shape: (36,) for card play, (5,) for trump.
-        During training sample the action from π (temperature = 1).
-        During evaluation take argmax(π).
+
+        Args:
+            training: When True, Dirichlet noise is added to root priors so the
+                search explores moves the network underweights.  Set to False
+                during evaluation to get deterministic, noise-free results.
         """
         if phase == Phase.CARD:
-            return self._card_policy(mask)
+            return self._card_policy(mask, training=training)
         return self._trump_policy(obs, mask, phase)
 
     def _card_policy(
-        self, mask: torch.Tensor
+        self, mask: torch.Tensor, training: bool = False
     ) -> tuple[torch.Tensor, int]:
         engine = self.env.engine
         player = self.env.current_player
 
+        # Pass Dirichlet params only during training — evaluation is noise-free.
+        alpha = self.dirichlet_alpha if training else 0.0
+
+        # Sample all K worlds upfront, then run MCTS in lockstep so every
+        # simulation step batches K network evaluations into one forward pass.
+        worlds = [sample_world(engine, player) for _ in range(self.K)]
+        roots = _run_mcts_az_batched(
+            worlds, self.n_sims, self.c, self.net, self.device,
+            dirichlet_alpha=alpha,
+            dirichlet_eps=self.dirichlet_eps,
+        )
+
         visit_counts = torch.zeros(36)
-        for _ in range(self.K):
-            world = sample_world(engine, player)
-            root = _run_mcts_az(world, self.n_sims, self.c, self.net, self.device)
+        for root in roots:
             for card, child in root.children.items():
                 visit_counts[engine.card_to_idx(card)] += child.visits
 
@@ -666,11 +717,13 @@ class AlphaZeroPIMC:
         total = visit_counts.sum()
         pi = visit_counts / total if total > 0 else mask / mask.sum()
 
-        # Team-1 players minimise team-0 advantage → pick lowest-Q action.
-        # For collecting training data we return the full π; the caller decides
-        # whether to sample or take argmax.
+        # Select among legal actions only, mirroring PIMC.card_action.
+        # Using argmax over the full 36-dim tensor would break for team-1:
+        # sign*pi is negative for legal actions and 0 for illegal ones, so
+        # argmax would always return an illegal action index.
+        valid = mask.nonzero(as_tuple=True)[0].tolist()
         sign = 1 if player % 2 == 0 else -1
-        action = int((sign * pi).argmax().item())
+        action = max(valid, key=lambda i: sign * pi[i].item())
         return pi, action
 
     def _trump_policy(
