@@ -70,21 +70,33 @@ def build_critic_obs(env: JassEnv, phase: Phase) -> torch.Tensor:
 
     trump: 4*hand(144) + chooser_onehot(4) + schieben_flag(1) = 149 dims
     card : 4*hand(144) + game_state_excl_hand(1645) = 1789 dims
+
+    All inputs are encoded relative to the acting player (identical convention
+    to the actor observation), so transitions from seat 0 and seat 2 share the
+    same representation and train a single unified value function.
     """
     engine = env.engine
-    # Concatenate all four hands into one 144-dim vector.
-    all_hands = torch.cat([engine.hand_to_tensor(p) for p in range(4)])  # (144,)
+    current = env.current_player
+
+    # Hands in relative order: self(0), left_opp(1), teammate(2), right_opp(3).
+    # This mirrors the relative encoding used throughout get_state_for_choice(),
+    # so the critic's hand block is always anchored to the acting player.
+    all_hands = torch.cat(
+        [engine.hand_to_tensor((current + r) % 4) for r in range(4)]
+    )  # (144,)
 
     if phase in (Phase.TRUMP_0A, Phase.TRUMP_0B):
-        # For trump decisions, the relevant context is: who initiated the trump
-        # selection (chooser) and whether we are in a forced-choice phase (schieben).
-        chooser_oh = F.one_hot(torch.tensor(env.current_player), 4).float()  # (4,)
+        # The critic is always called for the acting player, so the chooser is
+        # always "self" (relative index 0). The one-hot is kept for dimension
+        # compatibility but is now a constant [1, 0, 0, 0].
+        chooser_oh = F.one_hot(torch.tensor(0), 4).float()  # (4,)
         schieben_flag = torch.tensor([1.0 if phase == Phase.TRUMP_0B else 0.0])  # (1,)
         return torch.cat([all_hands, chooser_oh, schieben_flag])  # (149,)
 
-    # Card phase: append the shared game state but exclude the per-player hand
-    # (index 0:36) since all hands are already in all_hands above.
-    game_no_hand = engine.get_state_for_choice(0)[36:]  # (1645,)
+    # Card phase: game state relative to the acting player — consistent with the
+    # actor observation and with the relative hand ordering above.
+    # Exclude the per-player hand (index 0:36) since all_hands already covers it.
+    game_no_hand = engine.get_state_for_choice(current)[36:]  # (1645,)
     return torch.cat([all_hands, game_no_hand])  # (1789,)
 
 
@@ -133,7 +145,6 @@ class RolloutCollector:
         self._ep_trumps: list[int] = []
 
         # Per-env rollout buffers.  One card buffer and one trump buffer per env
-        # so each can run GAE / Monte-Carlo independently without cross-env bleed.
         self.per_env_card_rollouts: list[CardRolloutBuffer] = [
             CardRolloutBuffer() for _ in range(self.num_envs)
         ]

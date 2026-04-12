@@ -25,6 +25,83 @@ from jass.training.ppo_rollout import RolloutCollector
 from jass.training.utils import make_checkpoint_dir
 
 
+def _ppo_update_step(
+    batch: dict,
+    phase: Phase,
+    net: ActorCritic,
+    optimizer_actor: torch.optim.Optimizer,
+    optimizer_critic: torch.optim.Optimizer,
+    clip_eps: float,
+    agent_cfg,
+    monitor: TrainingMonitor,
+    device: torch.device,
+    label: str,
+) -> None:
+    """Run one PPO mini-batch gradient update for a given phase head.
+
+    Args:
+        batch: Dict from ``*.mini_batches()`` (obs, critic_obs, masks,
+                          actions, log_probs, advantages, returns).
+        phase: ``Phase.CARD`` or ``Phase.TRUMP_0A`` — selects the
+                          correct actor and critic head inside *net*.
+        net: ActorCritic network (must already be in train mode).
+        optimizer_actor: Adam optimizer for actor parameters.
+        optimizer_critic: Adam optimizer for critic parameters.
+        clip_eps: PPO clipping epsilon ε.
+        agent_cfg: Agent config (value_coef, entropy_coef, max_grad_norm).
+        monitor: TrainingMonitor — losses are recorded as ``policy/<label>``,
+                          ``value/<label>``, ``entropy/<label>``.
+        device: Torch device tensors are moved to.
+        label: Suffix for monitor keys, e.g. ``"card"`` or ``"trump"``.
+    """
+    obs_b = torch.stack(batch["obs"]).to(device)
+    critic_obs_b = torch.stack(batch["critic_obs"]).to(device)
+    masks_b = torch.stack(batch["masks"]).to(device)
+    actions_b = batch["actions"].to(device)
+    old_lp_b = batch["log_probs"].to(device)
+    adv_b = batch["advantages"].to(device)
+    returns_b = batch["returns"].to(device)
+
+    new_lp, entropy, value = net.evaluate_actions(
+        obs_b, phase, masks_b, actions_b, critic_obs_b
+    )
+
+    # ── PPO clipped surrogate objective ──────────────────────────────────
+    # ratio = π_new(a|s) / π_old(a|s)  (computed in log-space for stability)
+    ratio = (new_lp - old_lp_b).exp()
+    surr1 = ratio * adv_b
+    # Clip ratio to [1-ε, 1+ε] to prevent the policy from taking
+    # too large an update step in one iteration.
+    surr2 = ratio.clamp(1.0 - clip_eps, 1.0 + clip_eps) * adv_b
+
+    # Gradient ascent on the clipped objective → minimise the negative.
+    policy_loss = -torch.min(surr1, surr2).mean()
+    value_loss = F.mse_loss(value, returns_b)
+    # Entropy bonus discourages premature policy collapse —
+    # keeps the agent exploring instead of locking onto one action.
+    # Negate because Categorical.entropy() is positive but we want to maximise it.
+    entropy_loss = -entropy.mean()
+
+    loss = (
+        policy_loss
+        + agent_cfg.value_coef * value_loss
+        + agent_cfg.entropy_coef * entropy_loss
+    )
+
+    optimizer_actor.zero_grad()
+    optimizer_critic.zero_grad()
+    loss.backward()
+    # Gradient clipping prevents a single bad batch from causing
+    # a catastrophically large parameter update.
+    nn.utils.clip_grad_norm_(net.parameters(), agent_cfg.max_grad_norm)
+    optimizer_actor.step()
+    optimizer_critic.step()
+
+    monitor.record_loss(f"policy/{label}", policy_loss.item())
+    monitor.record_loss(f"value/{label}", value_loss.item())
+    monitor.record_loss(f"entropy/{label}", entropy_loss.item())
+
+
 def train(cfg: Config):
     agent_cfg = cfg.agent
     train_cfg = cfg.training
@@ -132,98 +209,36 @@ def train(cfg: Config):
                 # so we group samples by phase, stack them, and forward through
                 # the correct head in one batch per phase.
                 for batch in card_rollout.mini_batches(agent_cfg.mini_batch_size):
-                    obs_b = torch.stack(batch["obs"]).to(device)
-                    critic_obs_b = torch.stack(batch["critic_obs"]).to(device)
-                    masks_b = torch.stack(batch["masks"]).to(device)
-
-                    actions_b = batch["actions"].to(device)
-                    old_lp_b = batch["log_probs"].to(device)
-                    adv_b = batch["advantages"].to(device)
-                    returns_b = batch["returns"].to(device)
-
-                    new_lp, entropy, value = net.evaluate_actions(
-                        obs_b, Phase.CARD, masks_b, actions_b, critic_obs_b
+                    _ppo_update_step(
+                        batch,
+                        Phase.CARD,
+                        net,
+                        optimizer_actor,
+                        optimizer_critic,
+                        clip_eps,
+                        agent_cfg,
+                        monitor,
+                        device,
+                        "card",
                     )
-
-                    # ── PPO clipped surrogate objective ──────────────────────
-                    # ratio = π_new(a|s) / π_old(a|s)  (computed in log-space for stability)
-                    ratio = (new_lp - old_lp_b).exp()
-                    surr1 = ratio * adv_b
-                    # Clip ratio to [1-ε, 1+ε] to prevent the policy from taking
-                    # too large an update step in one iteration.
-                    surr2 = ratio.clamp(1.0 - clip_eps, 1.0 + clip_eps) * adv_b
-
-                    # We are doing gradient ascent on the clipped objective, so we minimise the negative.
-                    policy_loss = -torch.min(surr1, surr2).mean()
-                    value_loss = F.mse_loss(value, returns_b)
-                    # Entropy bonus discourages premature policy collapse —
-                    # keeps the agent exploring instead of locking onto one action.
-                    # We return -entropy because PyTorch's Categorical.entropy() is positive, but we want to maximise it.
-                    entropy_loss = -entropy.mean()
-
-                    loss = (
-                        policy_loss
-                        + agent_cfg.value_coef * value_loss
-                        + agent_cfg.entropy_coef * entropy_loss
-                    )
-
-                    optimizer_actor.zero_grad()
-                    optimizer_critic.zero_grad()
-                    loss.backward()
-                    # Gradient clipping prevents a single bad batch from causing
-                    # a catastrophically large parameter update.
-                    nn.utils.clip_grad_norm_(net.parameters(), agent_cfg.max_grad_norm)
-                    optimizer_actor.step()
-                    optimizer_critic.step()
-
-                    monitor.record_loss("policy/card", policy_loss.item())
-                    monitor.record_loss("value/card", value_loss.item())
-                    monitor.record_loss("entropy/card", entropy_loss.item())
 
                 # ---- Trump update ----
                 # All trump transitions share the same head (trump_actor /
                 # trump_critic), so we can stack observations directly without
                 # grouping by phase.
                 for batch in trump_rollout.mini_batches(agent_cfg.mini_batch_size):
-                    obs_b = torch.stack(batch["obs"]).to(device)
-                    critic_obs_b = torch.stack(batch["critic_obs"]).to(device)
-                    masks_b = torch.stack(batch["masks"]).to(device)
-
-                    actions_b = batch["actions"].to(device)
-                    old_lp_b = batch["log_probs"].to(device)
-                    adv_b = batch["advantages"].to(device)
-                    returns_b = batch["returns"].to(device)
-
-                    new_lp, entropy, value = net.evaluate_actions(
-                        obs_b, Phase.TRUMP_0A, masks_b, actions_b, critic_obs_b
+                    _ppo_update_step(
+                        batch,
+                        Phase.TRUMP_0A,
+                        net,
+                        optimizer_actor,
+                        optimizer_critic,
+                        clip_eps,
+                        agent_cfg,
+                        monitor,
+                        device,
+                        "trump",
                     )
-
-                    ratio = (new_lp - old_lp_b).exp()
-                    surr1 = ratio * adv_b
-                    surr2 = ratio.clamp(1.0 - clip_eps, 1.0 + clip_eps) * adv_b
-
-                    # Policy and entropy losses are negative because
-                    # we want to maximise the clipped objective and entropy.
-                    policy_loss = -torch.min(surr1, surr2).mean()
-                    value_loss = F.mse_loss(value, returns_b)
-                    entropy_loss = -entropy.mean()
-
-                    loss = (
-                        policy_loss
-                        + agent_cfg.value_coef * value_loss
-                        + agent_cfg.entropy_coef * entropy_loss
-                    )
-
-                    optimizer_actor.zero_grad()
-                    optimizer_critic.zero_grad()
-                    loss.backward()
-                    nn.utils.clip_grad_norm_(net.parameters(), agent_cfg.max_grad_norm)
-                    optimizer_actor.step()
-                    optimizer_critic.step()
-
-                    monitor.record_loss("policy/trump", policy_loss.item())
-                    monitor.record_loss("value/trump", value_loss.item())
-                    monitor.record_loss("entropy/trump", entropy_loss.item())
 
             # ---- Opponent pool update ----
             pool.step(completed_episodes, newly_completed, net.snapshot)
