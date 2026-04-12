@@ -16,6 +16,7 @@ import torch
 import yaml
 
 from jass.config.base import Config
+from jass.training.train_az import train as train_az
 from jass.training.train_dqn import train as train_dqn
 from jass.training.train_ppo import train as train_ppo
 from jass.training.train_rainbow import train as train_rainbow
@@ -53,6 +54,8 @@ def main():
         train_ppo(cfg)
     elif cfg.agent.type == "rainbow":
         train_rainbow(cfg)
+    elif cfg.agent.type == "az":
+        train_az(cfg)
     else:
         sys.exit(f"[train] Unknown agent type: {cfg.agent.type!r}")
 

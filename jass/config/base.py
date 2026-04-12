@@ -12,19 +12,20 @@ from jass.config.training import TrainingConfig
 class Config(BaseModel):
     """Root configuration object — wraps every sub-config.
 
-    DQN configs supply `replay_buffer` + `network`.
-    PPO configs supply `actor_critic_network`; `replay_buffer` and `network`
-    are left at None and are not used.
+    DQN / Rainbow / AlphaZero configs supply `network` (QNetworkConfig).
+    PPO configs supply `actor_critic_network`; `network` is left at None.
+    DQN / Rainbow also supply `replay_buffer`; PPO and AlphaZero leave it None.
     """
 
     training: TrainingConfig
     agent: AgentConfig
 
-    # DQN-specific (optional for PPO)
+    # Shared by DQN, Rainbow, and AlphaZero — all use the same trump/card
+    # head structure defined in QNetworkConfig.
     replay_buffer: ReplayBufferConfig | None = None
     network: QNetworkConfig | None = None
 
-    # PPO-specific (optional for DQN)
+    # PPO-specific
     actor_critic_network: ActorCriticNetworkConfig | None = None
 
     @classmethod

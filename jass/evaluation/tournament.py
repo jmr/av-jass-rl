@@ -23,9 +23,11 @@ from tqdm import tqdm
 from jass.config.tournament import TournamentConfig
 from jass.evaluation.evaluation_agents import (
     Agent,
+    AlphaZeroPlayer,
     DQNPlayer,
     PIMCAgent,
     PPOPlayer,
+    RainbowPlayer,
     RandomAgent,
 )
 from jass.evaluation.rule_based_agent import RuleBasedAgent
@@ -39,35 +41,36 @@ def build_agent(
     config: str | Path | None = None,
     device: torch.device | None = None,
 ) -> Agent:
-    """
-    Construct an agent from a type string.
+    """Construct an agent from a type string.
 
     Args:
-        agent_type : "random" | "rule_based" | "dqn"
-        checkpoint : Required when agent_type == "dqn"
-        config     : Optional YAML config path for DQN
-        device     : Required when agent_type == "dqn"
+        agent_type : "random" | "rule_based" | "dqn" | "ppo" | "rainbow" | "pimc" | "az"
+        checkpoint : Path to a .pt checkpoint file (required for network agents).
+        config     : Optional YAML config path; falls back to the embedded config
+                     in the checkpoint when omitted.
+        device     : Torch device (defaults to CPU).
     """
+    dev = device or torch.device("cpu")
     if agent_type == "random":
         return RandomAgent()
     if agent_type == "rule_based":
         return RuleBasedAgent()
-    if agent_type == "dqn":
-        if checkpoint is None:
-            raise ValueError("agent_type='dqn' requires a checkpoint path.")
-        return DQNPlayer.load_dqn_player(
-            checkpoint, config, device or torch.device("cpu")
-        )
     if agent_type == "pimc":
         return PIMCAgent()
+    # Network agents all require a checkpoint
+    if checkpoint is None:
+        raise ValueError(f"agent_type={agent_type!r} requires a checkpoint path.")
+    if agent_type == "dqn":
+        return DQNPlayer.load(checkpoint, config, dev)
     if agent_type == "ppo":
-        if checkpoint is None:
-            raise ValueError("agent_type='ppo' requires a checkpoint path.")
-        return PPOPlayer.load_ppo_player(
-            checkpoint, config, device or torch.device("cpu")
-        )
+        return PPOPlayer.load(checkpoint, config, dev)
+    if agent_type == "rainbow":
+        return RainbowPlayer.load(checkpoint, config, dev)
+    if agent_type == "az":
+        return AlphaZeroPlayer.load(checkpoint, config, dev)
     raise ValueError(
-        f"Unknown agent type: {agent_type!r}. Choose random | rule_based | dqn | pimc."
+        f"Unknown agent type: {agent_type!r}. "
+        "Choose: random | rule_based | pimc | dqn | ppo | rainbow | az"
     )
 
 
@@ -93,9 +96,9 @@ def run_tournament(
     seat_agents = {0: team0_agent, 1: team1_agent, 2: team0_agent, 3: team1_agent}
     env = JassEnv()
 
-    # PIMC agents need a reference to the env to read the full engine state
+    # Agents that need direct engine access receive the env reference here.
     for agent in (team0_agent, team1_agent):
-        if isinstance(agent, PIMCAgent):
+        if isinstance(agent, (PIMCAgent, AlphaZeroPlayer)):
             agent.set_env(env)
 
     wins = 0

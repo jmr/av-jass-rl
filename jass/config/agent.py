@@ -84,7 +84,32 @@ class RainbowAgentConfig(BaseModel):
     min_buffer_size_trump: int = 1000
 
 
+class AlphaZeroAgentConfig(BaseModel):
+    """Hyperparameters for AlphaZero PIMC (MCTS + policy/value network)."""
+
+    type: Literal["az"] = "az"
+
+    # MCTS search budget per card decision
+    K: int = 8           # worlds sampled per decision (sequential, no multiprocessing)
+    n_sims: int = 100    # MCTS simulations per world
+    c_puct: float = 1.0  # PUCT exploration constant
+
+    # Self-play collection
+    games_per_iter: int = 50       # games to play before each training phase
+
+    # Optimiser
+    lr: float = 1e-3
+    weight_decay: float = 1e-4
+    gradient_clip: float = 1.0
+
+    # Training schedule
+    batch_size: int = 512
+    train_steps_per_iter: int = 200   # gradient steps after each collection phase
+    min_buffer_size: int = 5_000      # don't train until buffer reaches this size
+    buffer_capacity: int = 500_000
+
+
 AgentConfig = Annotated[
-    Union[DQNAgentConfig, PPOAgentConfig, RainbowAgentConfig],
+    Union[DQNAgentConfig, PPOAgentConfig, RainbowAgentConfig, AlphaZeroAgentConfig],
     Field(discriminator="type"),
 ]

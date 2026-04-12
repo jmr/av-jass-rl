@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     # Only for type hints — importing at runtime creates a cycle:
     # pimc → evaluation_agents → pimc
     from jass.environment.env import JassEnv
+    from jass.networks.alpha_zero import AlphaZeroNetwork
 
 SCHIEBEN = 4
 
@@ -133,13 +134,19 @@ def sample_world(engine: JassEngine, player_idx: int) -> JassEngine:
 
 
 class _MCTSNode:
-    __slots__ = ("visits", "value", "children", "untried")
+    __slots__ = ("visits", "value", "children", "untried", "prior", "child_priors")
 
-    def __init__(self, untried_actions: list):
+    def __init__(self, untried_actions: list, prior: float = 1.0):
         self.visits: int = 0
         self.value: float = 0.0
         self.children: dict = {}
         self.untried: list = list(untried_actions)
+        # prior: probability of the action that led TO this node, used by PUCT.
+        # Defaults to 1.0 so plain UCB1 trees are unaffected.
+        self.prior: float = prior
+        # child_priors: {Card: float} filled by _run_mcts_az before expansion
+        # so each new child receives the network's policy prior at creation time.
+        self.child_priors: dict = {}
 
     def q(self) -> float:
         return self.value / self.visits if self.visits else 0.0
@@ -149,10 +156,30 @@ class _MCTSNode:
             return float("inf")
         return self.q() + c * math.sqrt(math.log(parent_visits) / self.visits)
 
+    def puct(self, parent_visits: int, c: float) -> float:
+        """PUCT score used by AlphaZero-style MCTS.
+
+        Combines exploitation (Q) with exploration scaled by the network prior (P):
+            PUCT = Q + c · P · √N_parent / (1 + N_child)
+
+        Unlike UCB1 (which uses log(N_parent)), the √N_parent term keeps
+        exploration bonuses from collapsing too quickly, and the prior P
+        steers search towards moves the network already considers promising.
+        """
+        return self.q() + c * self.prior * math.sqrt(parent_visits) / (1 + self.visits)
+
     def best_child(self, parent_visits: int, c: float) -> tuple:
+        """Best child by UCB1 — used by the plain MCTS (no network)."""
         return max(
             self.children.items(),
             key=lambda kv: kv[1].ucb1(parent_visits, c),
+        )
+
+    def best_child_puct(self, parent_visits: int, c: float) -> tuple:
+        """Best child by PUCT — used by AlphaZero MCTS."""
+        return max(
+            self.children.items(),
+            key=lambda kv: kv[1].puct(parent_visits, c),
         )
 
 
@@ -235,7 +262,7 @@ def _run_mcts(engine: JassEngine, n_sims: int, c: float) -> _MCTSNode:
         # ── ROLLOUT ────────────────────────────────────────────────────────
         # From the newly expanded node, simulate the rest of the game with
         # uniform-random play to get a noisy but unbiased value estimate.
-        # Returns (team0_score − team1_score) / 157  ∈ [−1, +1].
+        # Returns (team0_score − team1_score) / 157  in [−1, +1].
         # In AlphaZero this is replaced by a learned value network.
         value = _rollout_value(sim)
 
@@ -269,7 +296,7 @@ def _trump_worker(args: tuple) -> float:
     Run MCTS on one sampled world for trump evaluation.
     Trump has already been committed in the world before this is called,
     so the world is already in card-play phase — _run_mcts works directly on it.
-    Returns the root Q-value: (team0 − team1) / 157 averaged over all simulations.
+    Returns the root Q-value: (team0 - team1) / 157 averaged over all simulations.
     """
     world, n_sims, c = args
     root = _run_mcts(world, n_sims, c)
@@ -440,3 +467,227 @@ class PIMC:
                 trump_chooser=self.env.current_player,
                 schieben=(phase == Phase.TRUMP_0B),
             )
+
+
+# ---------------------------------------------------------------------------
+# AlphaZero MCTS helpers
+# ---------------------------------------------------------------------------
+
+
+def _moves_to_mask(moves: list, engine: JassEngine) -> torch.Tensor:
+    """Convert a list of valid Card objects to a 36-dim action mask tensor."""
+    mask = torch.zeros(36)
+    for card in moves:
+        mask[engine.card_to_idx(card)] = 1.0
+    return mask
+
+
+def _run_mcts_az(
+    engine: JassEngine,
+    n_sims: int,
+    c: float,
+    net: "AlphaZeroNetwork",
+    device: torch.device,
+) -> _MCTSNode:
+    """MCTS guided by an AlphaZeroNetwork — no random rollouts.
+
+    Two differences from the plain _run_mcts:
+
+    1.  Expansion uses PUCT instead of UCB1.
+        The network's policy prior P(s, a) is evaluated at each newly
+        expanded node and stored in child_priors so that subsequent
+        expansions from that node use the correct per-action prior.
+
+    2.  Value at leaf comes from net.value() instead of _rollout_value().
+        A single forward pass replaces a full random game simulation,
+        making each simulation much cheaper and allowing smaller K and
+        n_sims budgets while achieving better estimates.
+
+    Note: no ProcessPoolExecutor — PyTorch models cannot be pickled
+    across process boundaries without extra machinery.  K worlds are
+    run sequentially by AlphaZeroPIMC, which is fast enough because
+    network inference is far cheaper than multi-step random rollouts.
+    """
+    valid_moves = engine.get_valid_moves(engine.current_player)
+    root = _MCTSNode(valid_moves)
+
+    # Evaluate the network at the root to initialise child priors.
+    # We do this once before the simulation loop so the very first
+    # PUCT scores are already informative rather than uniform.
+    root_obs = engine.get_state_for_choice(engine.current_player).unsqueeze(0).to(device)
+    root_mask = _moves_to_mask(valid_moves, engine).unsqueeze(0).to(device)
+    with torch.no_grad():
+        root_priors = net.policy_probs(root_obs, Phase.CARD, root_mask).squeeze(0)
+    for card in valid_moves:
+        root.child_priors[card] = float(root_priors[engine.card_to_idx(card)])
+
+    for _ in range(n_sims):
+        node = root
+        sim = engine.clone()
+        path = [root]
+
+        # ── SELECTION ──────────────────────────────────────────────────────
+        # Walk down using PUCT until we hit an unexpanded node or terminal.
+        while not node.untried and node.children and not _is_terminal(sim):
+            card, node = node.best_child_puct(node.visits, c)
+            _apply_card(sim, card)
+            path.append(node)
+
+        # ── EXPANSION ──────────────────────────────────────────────────────
+        if node.untried and not _is_terminal(sim):
+            card = node.untried.pop(random.randrange(len(node.untried)))
+            # Retrieve the prior the parent stored for this action.
+            # Fall back to uniform if child_priors was not set (shouldn't happen
+            # for root, but can occur for deeper nodes before their first visit).
+            child_prior = node.child_priors.get(card, 1.0 / max(len(node.untried) + 1, 1))
+            _apply_card(sim, card)
+
+            new_valid = (
+                sim.get_valid_moves(sim.current_player) if not _is_terminal(sim) else []
+            )
+            child = _MCTSNode(new_valid, prior=child_prior)
+            node.children[card] = child
+            path.append(child)
+
+            if not _is_terminal(sim):
+                # Evaluate network at the new leaf:
+                #   - policy priors → stored in child.child_priors for future expansions
+                #   - value → replaces the random rollout
+                # get_state_for_choice uses sim.current_player so the observation
+                # is always from the perspective of whoever moves next.
+                child_obs = (
+                    sim.get_state_for_choice(sim.current_player).unsqueeze(0).to(device)
+                )
+                child_mask = _moves_to_mask(new_valid, sim).unsqueeze(0).to(device)
+                with torch.no_grad():
+                    child_logits, value_t = net(child_obs, Phase.CARD)
+                    # Mask logits before softmax so illegal actions get prob 0.
+                    child_logits_masked = child_logits.masked_fill(
+                        ~child_mask.bool(), float("-inf")
+                    )
+                    child_priors_t = torch.softmax(child_logits_masked, dim=-1).squeeze(0)
+                    # value is team-0 advantage (same convention as _rollout_value)
+                    value = value_t.item()
+                for mv in new_valid:
+                    child.child_priors[mv] = float(child_priors_t[sim.card_to_idx(mv)])
+            else:
+                value = (sim.team_scores[0] - sim.team_scores[1]) / 157.0
+        else:
+            # Terminal state reached during selection — use actual scores.
+            value = (sim.team_scores[0] - sim.team_scores[1]) / 157.0
+
+        # ── BACKPROPAGATION ────────────────────────────────────────────────
+        for n in path:
+            n.visits += 1
+            n.value += value
+
+    return root
+
+
+# ---------------------------------------------------------------------------
+# AlphaZero PIMC agent
+# ---------------------------------------------------------------------------
+
+
+class AlphaZeroPIMC:
+    """PIMC agent guided by an AlphaZeroNetwork.
+
+    Card play
+        Samples K worlds sequentially, runs _run_mcts_az on each,
+        aggregates visit counts across worlds, returns the normalised
+        visit-count policy vector π and the greedy action.
+
+        Running worlds sequentially (no ProcessPoolExecutor) avoids the
+        pickling problem — PyTorch models cannot be sent to subprocesses
+        without extra infrastructure.  The cost is acceptable because each
+        simulation is a cheap network forward pass rather than a full rollout.
+
+    Trump selection
+        Uses the network's policy head directly (no search).
+        With only 5 actions and no sequential play yet to exploit, MCTS
+        adds little beyond what the policy prior already knows.
+
+    Args:
+        net    : AlphaZeroNetwork (should be in eval mode during self-play).
+        env    : JassEnv the agent plays in (injected by run_tournament).
+        K      : Worlds sampled per card decision.
+        n_sims : MCTS simulations per world.
+        c      : PUCT exploration constant.
+        device : Torch device.
+    """
+
+    def __init__(
+        self,
+        net: "AlphaZeroNetwork",
+        env: "JassEnv",
+        K: int = 8,
+        n_sims: int = 100,
+        c: float = 1.0,
+        device: torch.device = torch.device("cpu"),
+    ) -> None:
+        self.net = net
+        self.env = env
+        self.K = K
+        self.n_sims = n_sims
+        self.c = c
+        self.device = device
+
+    def get_policy(
+        self,
+        obs: torch.Tensor,
+        mask: torch.Tensor,
+        phase: Phase,
+    ) -> tuple[torch.Tensor, int]:
+        """Return (π, action) where π is the normalised visit-count vector.
+
+        π shape: (36,) for card play, (5,) for trump.
+        During training sample the action from π (temperature = 1).
+        During evaluation take argmax(π).
+        """
+        if phase == Phase.CARD:
+            return self._card_policy(mask)
+        return self._trump_policy(obs, mask, phase)
+
+    def _card_policy(
+        self, mask: torch.Tensor
+    ) -> tuple[torch.Tensor, int]:
+        engine = self.env.engine
+        player = self.env.current_player
+
+        visit_counts = torch.zeros(36)
+        for _ in range(self.K):
+            world = sample_world(engine, player)
+            root = _run_mcts_az(world, self.n_sims, self.c, self.net, self.device)
+            for card, child in root.children.items():
+                visit_counts[engine.card_to_idx(card)] += child.visits
+
+        # Zero illegal actions, then normalise.
+        visit_counts = visit_counts * mask
+        total = visit_counts.sum()
+        pi = visit_counts / total if total > 0 else mask / mask.sum()
+
+        # Team-1 players minimise team-0 advantage → pick lowest-Q action.
+        # For collecting training data we return the full π; the caller decides
+        # whether to sample or take argmax.
+        sign = 1 if player % 2 == 0 else -1
+        action = int((sign * pi).argmax().item())
+        return pi, action
+
+    def _trump_policy(
+        self,
+        obs: torch.Tensor,
+        mask: torch.Tensor,
+        phase: Phase,
+    ) -> tuple[torch.Tensor, int]:
+        """Network policy head directly — no MCTS for trump."""
+        with torch.no_grad():
+            pi = self.net.policy_probs(
+                obs.unsqueeze(0).to(self.device),
+                phase,
+                mask.unsqueeze(0).to(self.device),
+            ).squeeze(0).cpu()
+        # Team-1 players also minimise, but with only 5 trump actions and
+        # a value-head-trained network the policy prior is already calibrated.
+        sign = 1 if self.env.current_player % 2 == 0 else -1
+        action = int((sign * pi).argmax().item())
+        return pi, action
