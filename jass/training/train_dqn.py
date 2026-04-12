@@ -15,10 +15,16 @@ from jass.agents.dqn import DQNAgent
 from jass.buffers import DQNBuffers
 from jass.config.base import Config
 from jass.constant import Phase
-from jass.environment.env import JassEnv, SCHIEBEN
+from jass.environment.env import JassEnv
 from jass.training.monitor import TrainingMonitor
 from jass.training.opponent_pool import OpponentPool
-from jass.training.utils import batch_actions, make_checkpoint_dir
+from jass.training.utils import (
+    batch_actions,
+    buffer_trump_step,
+    make_checkpoint_dir,
+    on_episode_end,
+    post_iteration,
+)
 
 
 def train(cfg: Config):
@@ -47,6 +53,7 @@ def train(cfg: Config):
         agent._grad_steps = ckpt.get("grad_steps", 0)
         start_episode = ckpt.get("episode", 0)
         tqdm.write(f"Resumed from {train_cfg.checkpoint} (episode {start_episode})")
+
     # Opponent pool — deque of frozen QNetwork snapshots
     # As we are doing self-play, the opponent is a past version of the network.
     # Playing against exact version of the live network would introduce cycles
@@ -83,9 +90,7 @@ def train(cfg: Config):
     completed_episodes = start_episode
 
     mlflow.set_experiment(train_cfg.mlflow_experiment)
-    run_name = train_cfg.mlflow_run_name
-
-    with mlflow.start_run(run_name=run_name):
+    with mlflow.start_run(run_name=train_cfg.mlflow_run_name):
         mlflow.log_params(cfg.model_dump())
 
         while completed_episodes < start_episode + train_cfg.episodes:
@@ -104,6 +109,7 @@ def train(cfg: Config):
             newly_completed = 0
 
             for i in range(num_envs):
+                # Get variables for the current env step
                 obs = obs_list[i]
                 info = info_list[i]
                 phase = info["phase"]
@@ -112,45 +118,19 @@ def train(cfg: Config):
                 action = actions[i]
 
                 # ----------------------------------------------------------------
-                # Trump phase
+                # Trump phase — record transition; done=True, reward patched later.
                 # ----------------------------------------------------------------
-                if phase == Phase.TRUMP_0A and is_live:
-                    if action == SCHIEBEN:
+                if phase in (Phase.TRUMP_0A, Phase.TRUMP_0B) and is_live:
+                    if buffer_trump_step(phase, obs, action, buffers, trump_buf_pos[i]):
                         did_schieb[i] = True
-                    buf = buffers.trump
-                    trump_buf_pos[i][Phase.TRUMP_0A] = buf.position_to_write
-                    # done=True: the trump head makes exactly one decision per episode.
-                    # There is no future trump state to back up to, so (1-done) zeros
-                    # out the Q(next_obs) term. next_obs is irrelevant; zeros suffice.
-
-                    buf.add(
-                        obs=obs,
-                        action=action,
-                        reward=0.0,
-                        next_obs=torch.zeros_like(obs),
-                        done=True,
-                        phase=Phase.TRUMP_0A,
-                    )
-
-                elif phase == Phase.TRUMP_0B and is_live:
-                    buf = buffers.trump
-                    trump_buf_pos[i][Phase.TRUMP_0B] = buf.position_to_write
-                    buf.add(
-                        obs=obs,
-                        action=action,
-                        reward=0.0,
-                        next_obs=torch.zeros_like(obs),
-                        done=True,
-                        phase=Phase.TRUMP_0B,
-                    )
 
                 # ----------------------------------------------------------------
                 # Card phase — two-level transition buffering
                 #
-                # pending_trick  : holds (obs, action) until the trick resolves
-                #                  and the reward is known.
+                # pending_trick     : holds (obs, action) until the trick resolves
+                #                     and the reward is known.
                 # waiting_next_turn : holds (obs, action, reward) until the seat
-                #                  plays again — that obs is the correct next_obs.
+                #                     plays again — that obs is the correct next_obs.
                 #   Last trick: done=True, so next_obs is multiplied by zero in the
                 #       Bellman target and is irrelevant. Flush immediately with zeros.
                 # ----------------------------------------------------------------
@@ -174,6 +154,8 @@ def train(cfg: Config):
                     card_step[i] += 1
 
                     if is_live:
+                        # If we are the live network, we don't know the reward for this action
+                        # until the end of the trick, so we store it in pending_trick.
                         pending_trick[i][current] = (obs_list[i], action)
 
                     if card_step[i] % 4 == 0 or terminated:
@@ -192,27 +174,14 @@ def train(cfg: Config):
                         pending_trick[i].clear()
 
                 if terminated:
-                    scores = envs[i].engine.team_scores
-                    score_diff = scores[0] - scores[1]
-
-                    r_final = 0.5 if score_diff > 0 else -0.5
-                    for trump_phase, pos in trump_buf_pos[i].items():
-                        agent.assign_trump_reward(trump_phase, pos, r_final)
-
-                    monitor.record_episode(
-                        score_diff,
-                        float(scores[0]),
-                        did_schieb[i],
-                        int(envs[i].engine.trump),
+                    obs, info = on_episode_end(
+                        envs[i], agent, monitor, trump_buf_pos[i], did_schieb[i]
                     )
-
                     trump_buf_pos[i] = {}
                     did_schieb[i] = False
                     card_step[i] = 0
                     pending_trick[i] = {}
                     waiting_next_turn[i] = {}
-
-                    obs, info = envs[i].reset()
                     completed_episodes += 1
                     newly_completed += 1
 
@@ -222,40 +191,18 @@ def train(cfg: Config):
             if newly_completed == 0:
                 continue
 
-            # ---- Learning steps ----
-            # Iterate over unique buffer phases only: TRUMP_0A covers both trump phase.
-            # CARD covers card play.
-            for _ in range(train_cfg.learn_per_episode * newly_completed):
-                for ph in (Phase.TRUMP_0A, Phase.CARD):
-                    loss = agent.learn(ph)
-                    if loss is not None:
-                        monitor.record_loss(str(ph), loss)
-
-            # ---- Opponent pool update ----
-            pool.step(completed_episodes, newly_completed, agent.snapshot)
-
-            monitor.update_bar(newly_completed)
-
-            # ---- MLflow logging ----
-            if monitor.should_log(completed_episodes, newly_completed):
-                monitor.flush_metrics(step=completed_episodes)
-
-            # ---- Checkpoint ----
-            if monitor.should_save(completed_episodes, newly_completed):
-                path = ckpt_dir / f"dqn_ep{completed_episodes}.pt"
-                torch.save(
-                    {
-                        "live_net": agent.live_net.state_dict(),
-                        "target_net": agent.target_net.state_dict(),
-                        "optimizer": agent.optimizer.state_dict(),
-                        "steps_done": agent._steps_done,
-                        "grad_steps": agent._grad_steps,
-                        "episode": completed_episodes,
-                        "config": cfg.model_dump(),
-                    },
-                    path,
-                )
-                tqdm.write(f"  → checkpoint saved: {path}")
+            post_iteration(
+                agent,
+                pool,
+                monitor,
+                ckpt_dir,
+                completed_episodes,
+                newly_completed,
+                train_cfg,
+                cfg,
+                prefix="dqn",
+                extra_checkpoint_keys={"steps_done": agent._steps_done},
+            )
 
         monitor.close()
 
