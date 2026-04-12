@@ -7,11 +7,6 @@ Do not call this module directly; use:
     python -m jass.training.train configs/ppo.yaml
 """
 
-import random
-from collections import defaultdict, deque
-from datetime import datetime
-from pathlib import Path
-
 import mlflow
 import torch
 import torch.nn as nn
@@ -24,7 +19,10 @@ from jass.environment.env import JassEnv
 from jass.networks.actor_critic import ActorCritic
 from jass.buffers.ppo_card import CardRolloutBuffer
 from jass.buffers.ppo_trump import TrumpRolloutBuffer
+from jass.training.monitor import TrainingMonitor
+from jass.training.opponent_pool import OpponentPool
 from jass.training.ppo_rollout import RolloutCollector
+from jass.training.utils import make_checkpoint_dir
 
 
 def train(cfg: Config):
@@ -40,9 +38,7 @@ def train(cfg: Config):
     net = ActorCritic(cfg.actor_critic_network).to(device)
 
     # Two separate optimizers let us tune the learning rate of the actor and
-    # critic independently.  The critic typically benefits from a higher LR
-    # since it only needs to fit a scalar value, while the actor must stay
-    # close to the old policy (PPO clipping).
+    # critic independently.
     optimizer_actor = torch.optim.Adam(
         list(net.trump_actor.parameters()) + list(net.card_actor.parameters()),
         lr=agent_cfg.lr_actor,
@@ -66,37 +62,29 @@ def train(cfg: Config):
     # opponent during rollout collection.  Playing against past versions of
     # itself (instead of always the latest) stabilises training — the agent
     # cannot exploit a single fixed opponent and must learn a robust policy.
-    opponent_pool: deque = deque(maxlen=train_cfg.opponent_pool)
-    opponent_pool.append(net.snapshot())
-    opponent_net = opponent_pool[-1]
-
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    ckpt_dir = Path(train_cfg.checkpoint_dir) / timestamp
-    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    pool = OpponentPool(
+        net.snapshot(),
+        maxlen=train_cfg.opponent_pool,
+        update_interval=train_cfg.opponent_update,
+    )
+    ckpt_dir = make_checkpoint_dir(train_cfg.checkpoint_dir)
+    monitor = TrainingMonitor(
+        train_cfg, train_cfg.episodes, initial_episode=start_episode
+    )
 
     envs = [JassEnv() for _ in range(train_cfg.num_envs)]
     collector = RolloutCollector(envs, device)
 
-    # Separate merged buffers for card (GAE) and trump (Monte-Carlo).
     card_rollout = CardRolloutBuffer()
     trump_rollout = TrumpRolloutBuffer()
 
     completed_episodes = start_episode
-    update_losses: dict[str, list[float]] = defaultdict(list)
 
     mlflow.set_experiment(train_cfg.mlflow_experiment)
-    run_name = train_cfg.mlflow_run_name or f"ppo-{timestamp}"
+    run_name = train_cfg.mlflow_run_name
 
     with mlflow.start_run(run_name=run_name):
         mlflow.log_params(cfg.model_dump())
-
-        pbar = tqdm(
-            total=train_cfg.episodes,
-            initial=0,
-            desc="Training",
-            unit="ep",
-            dynamic_ncols=True,
-        )
 
         while completed_episodes < start_episode + train_cfg.episodes:
             # ----------------------------------------------------------------
@@ -105,7 +93,7 @@ def train(cfg: Config):
             # fill() stores transitions into per-env buffers so that returns
             # can be computed independently — episode boundaries from one env
             # never affect advantage estimates of another.
-            newly_completed = collector.fill(net, opponent_net, agent_cfg.rollout_steps)
+            newly_completed = collector.fill(net, pool.current, agent_cfg.rollout_steps)
             completed_episodes += newly_completed
 
             # ---- Card: GAE ----
@@ -164,10 +152,9 @@ def train(cfg: Config):
                     # Clip ratio to [1-ε, 1+ε] to prevent the policy from taking
                     # too large an update step in one iteration.
                     surr2 = ratio.clamp(1.0 - clip_eps, 1.0 + clip_eps) * adv_b
-                    clipped = torch.min(surr1, surr2)
 
                     # We are doing gradient ascent on the clipped objective, so we minimise the negative.
-                    policy_loss = -clipped.mean()
+                    policy_loss = -torch.min(surr1, surr2).mean()
                     value_loss = F.mse_loss(value, returns_b)
                     # Entropy bonus discourages premature policy collapse —
                     # keeps the agent exploring instead of locking onto one action.
@@ -189,9 +176,9 @@ def train(cfg: Config):
                     optimizer_actor.step()
                     optimizer_critic.step()
 
-                    update_losses["policy/card"].append(policy_loss.item())
-                    update_losses["value/card"].append(value_loss.item())
-                    update_losses["entropy/card"].append(entropy_loss.item())
+                    monitor.record_loss("policy/card", policy_loss.item())
+                    monitor.record_loss("value/card", value_loss.item())
+                    monitor.record_loss("entropy/card", entropy_loss.item())
 
                 # ---- Trump update ----
                 # All trump transitions share the same head (trump_actor /
@@ -207,7 +194,6 @@ def train(cfg: Config):
                     adv_b = batch["advantages"].to(device)
                     returns_b = batch["returns"].to(device)
 
-                    # Both TRUMP_0A and TRUMP_0B use the same heads.
                     new_lp, entropy, value = net.evaluate_actions(
                         obs_b, Phase.TRUMP_0A, masks_b, actions_b, critic_obs_b
                     )
@@ -215,11 +201,10 @@ def train(cfg: Config):
                     ratio = (new_lp - old_lp_b).exp()
                     surr1 = ratio * adv_b
                     surr2 = ratio.clamp(1.0 - clip_eps, 1.0 + clip_eps) * adv_b
-                    clipped = torch.min(surr1, surr2)
 
                     # Policy and entropy losses are negative because
                     # we want to maximise the clipped objective and entropy.
-                    policy_loss = -clipped.mean()
+                    policy_loss = -torch.min(surr1, surr2).mean()
                     value_loss = F.mse_loss(value, returns_b)
                     entropy_loss = -entropy.mean()
 
@@ -236,52 +221,27 @@ def train(cfg: Config):
                     optimizer_actor.step()
                     optimizer_critic.step()
 
-                    update_losses["policy/trump"].append(policy_loss.item())
-                    update_losses["value/trump"].append(value_loss.item())
-                    update_losses["entropy/trump"].append(entropy_loss.item())
+                    monitor.record_loss("policy/trump", policy_loss.item())
+                    monitor.record_loss("value/trump", value_loss.item())
+                    monitor.record_loss("entropy/trump", entropy_loss.item())
 
             # ---- Opponent pool update ----
-            prev = completed_episodes - newly_completed
-            # As we finish multiple episodes at once,
-            # we may have cross opponent_update boundaries — add a snapshot for each one we cross.
-            for ep in range(prev + 1, completed_episodes + 1):
-                if ep % train_cfg.opponent_update == 0:
-                    opponent_pool.append(net.snapshot())
-                    opponent_net = random.choice(opponent_pool)
+            pool.step(completed_episodes, newly_completed, net.snapshot)
 
-            pbar.update(newly_completed)
-            pbar.set_postfix(
-                {
-                    k: f"{sum(v) / len(v):.4f}"
-                    for k, v in sorted(update_losses.items())
-                    if v
-                },
-                refresh=False,
-            )
+            monitor.update_bar(newly_completed)
 
             # ---- MLflow logging ----
-            # Same logic as before, as we may have completed multiple episodes at once,
-            # we check if we crossed the log_interval boundary to log metrics.
-            need_to_log = (completed_episodes // train_cfg.log_interval) > (
-                (completed_episodes - newly_completed) // train_cfg.log_interval
-            )
-            if need_to_log:
-                metrics = collector.episode_stats()
-                for k, v in update_losses.items():
-                    if v:
-                        metrics[f"loss/{k}"] = sum(v) / len(v)
-                if metrics:
-                    mlflow.log_metrics(metrics, step=completed_episodes)
+            # Episode stats come from the RolloutCollector (it tracks them
+            # internally during fill()); pass them as `extra` to the monitor.
+            if monitor.should_log(completed_episodes, newly_completed):
+                monitor.flush_metrics(
+                    step=completed_episodes,
+                    extra=collector.episode_stats(),
+                )
                 collector.reset_stats()
-                update_losses.clear()
 
             # ---- Checkpoint ----
-            # Same logic as before, as we may have completed multiple episodes at once,
-            # we check if we crossed the save_interval boundary to save checkpoints.
-            need_to_save = (completed_episodes // train_cfg.save_interval) > (
-                (completed_episodes - newly_completed) // train_cfg.save_interval
-            )
-            if need_to_save:
+            if monitor.should_save(completed_episodes, newly_completed):
                 path = ckpt_dir / f"ppo_ep{completed_episodes}.pt"
                 torch.save(
                     {
@@ -295,7 +255,7 @@ def train(cfg: Config):
                 )
                 tqdm.write(f"  → checkpoint saved: {path}")
 
-        pbar.close()
+        monitor.close()
 
     tqdm.write("Training complete.")
     return net

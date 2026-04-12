@@ -80,7 +80,12 @@ class ActorCritic(nn.Module):
         logits = logits.masked_fill(~mask.bool(), float("-inf"))
         dist = Categorical(logits=logits)
         action = dist.sample()
-        return action, dist.log_prob(action), dist.entropy(), self.get_value(critic_obs, phase)
+        return (
+            action,
+            dist.log_prob(action),
+            dist.entropy(),
+            self.get_value(critic_obs, phase),
+        )
 
     def evaluate_actions(
         self,
