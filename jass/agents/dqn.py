@@ -96,10 +96,12 @@ class DQNAgent:
         B = obs.shape[0]
         self._steps_done[_PHASE_KEY[phase]] += B
         eps = self.epsilon(phase)
+        # Get q-values from the live network, mask out invalid actions, and select greedy actions.
         with torch.no_grad():
             q = self.live_net(obs.to(self.device), phase).clone()
         q[~masks.to(self.device).bool()] = -float("inf")
         greedy = q.argmax(dim=1).tolist()
+        # With probability eps, select a random valid action instead of the greedy one.
         return [
             random.choice(masks[b].nonzero(as_tuple=True)[0].tolist())
             if random.random() < eps
@@ -145,10 +147,13 @@ class DQNAgent:
             batch_size = self.cfg.batch_size
 
         if len(buf) < max(batch_size, min_size):
+            # If the buffer doesn't have enough samples, skip learning for this phase.
             return None
 
+        # Sample a batch of transitions from the buffer
         transitions, indices, weights = buf.sample(batch_size)
 
+        # Convert batch of Transitions to tensors on the correct device
         obs_b = torch.stack([t.obs for t in transitions]).to(self.device)
         next_obs_b = torch.stack([t.next_obs for t in transitions]).to(self.device)
         actions = torch.tensor(
@@ -169,14 +174,18 @@ class DQNAgent:
 
         # Double DQN targets
         with torch.no_grad():
+            # Find the best q-value action in the next state using the live network
             best_a = self.live_net(next_obs_b, phase).argmax(dim=1, keepdim=True)
+            # Evaluate that action using the target network (Double DQN)
             q_next = self.target_net(next_obs_b, phase).gather(1, best_a).squeeze(1)
             targets = rewards + self.cfg.gamma * q_next * (1.0 - dones)
 
+        # Compute the huber loss, weighted by importance sampling weights from Prioritized Experience Replay
         td_errors = (targets - q_values).detach()
         element_loss = F.huber_loss(q_values, targets, reduction="none")
         loss = (weights * element_loss).mean()
 
+        # Learning step with gradient clipping
         self.optimizer.zero_grad()
         loss.backward()
         nn.utils.clip_grad_norm_(
