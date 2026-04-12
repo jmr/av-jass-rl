@@ -35,11 +35,12 @@ AlphaZeroPIMC.get_policy (trump phase)
 import torch
 import pytest
 
-from jass.agents.pimc import (
+from jass.agents.az_pimc import (
     AlphaZeroPIMC,
-    _MCTSNode,
-    _run_mcts_az,
+    _run_mcts_az_batched as _run_mcts_az,
+
 )
+from jass.agents.pimc import _MCTSNode
 from jass.config.network import HeadConfig, LayerConfig, QNetworkConfig
 from jass.constant import Card, Color, Height, Phase
 from jass.environment.engine import JassEngine
@@ -161,7 +162,6 @@ class TestAlphaZeroNetwork:
 
 class TestMCTSNodePUCT:
     def test_puct_unvisited_is_inf(self):
-        node = _MCTSNode([], prior=0.5)
         # Unvisited node: visits=0 → Q=0, exploration term → inf due to 1/(1+0) but
         # conventionally we want unvisited nodes to be explored first.
         # With our formula: Q + c * P * sqrt(N_parent) / (1 + N_child)
@@ -217,7 +217,7 @@ class TestRunMCTSAZ:
     def test_returns_root_with_children(self):
         engine = make_card_engine()
         net = make_small_network()
-        root = _run_mcts_az(engine, n_sims=5, c=1.0, net=net, device=DEVICE)
+        root = _run_mcts_az([engine], n_sims=5, c=1.0, net=net, device=DEVICE)[0]
         assert root.visits > 0
         assert len(root.children) > 0
 
@@ -225,7 +225,7 @@ class TestRunMCTSAZ:
         engine = make_card_engine()
         net = make_small_network()
         n_sims = 20
-        root = _run_mcts_az(engine, n_sims=n_sims, c=1.0, net=net, device=DEVICE)
+        root = _run_mcts_az([engine], n_sims=n_sims, c=1.0, net=net, device=DEVICE)[0]
         assert root.visits == n_sims, (
             f"root.visits={root.visits} should equal n_sims={n_sims}"
         )
@@ -234,7 +234,7 @@ class TestRunMCTSAZ:
         engine = make_card_engine()
         valid_moves = set(engine.get_valid_moves(engine.current_player))
         net = make_small_network()
-        root = _run_mcts_az(engine, n_sims=15, c=1.0, net=net, device=DEVICE)
+        root = _run_mcts_az([engine], n_sims=15, c=1.0, net=net, device=DEVICE)[0]
         for card in root.children:
             assert card in valid_moves, f"{card} is not a valid move"
 
@@ -245,16 +245,16 @@ class TestRunMCTSAZ:
 
         torch.manual_seed(0)
         root_no_noise = _run_mcts_az(
-            engine, n_sims=1, c=1.0, net=net, device=DEVICE,
+            [engine], n_sims=1, c=1.0, net=net, device=DEVICE,
             dirichlet_alpha=0.0,
-        )
+        )[0]
         priors_no_noise = dict(root_no_noise.child_priors)
 
         torch.manual_seed(0)
         root_with_noise = _run_mcts_az(
-            engine, n_sims=1, c=1.0, net=net, device=DEVICE,
+            [engine], n_sims=1, c=1.0, net=net, device=DEVICE,
             dirichlet_alpha=0.3,
-        )
+        )[0]
         priors_with_noise = dict(root_with_noise.child_priors)
 
         # At least one prior should differ between the two runs.
@@ -273,9 +273,9 @@ class TestRunMCTSAZ:
         valid_moves = engine.get_valid_moves(engine.current_player)
 
         root = _run_mcts_az(
-            engine, n_sims=1, c=1.0, net=net, device=DEVICE,
+            [engine], n_sims=1, c=1.0, net=net, device=DEVICE,
             dirichlet_alpha=0.0,
-        )
+        )[0]
 
         # Recompute what the network would output for this state
         obs = engine.get_state_for_choice(engine.current_player).unsqueeze(0)

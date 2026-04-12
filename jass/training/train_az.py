@@ -31,7 +31,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from tqdm import tqdm
 
-from jass.agents.pimc import AlphaZeroPIMC
+from jass.agents.az_pimc import AlphaZeroPIMC
 from jass.buffers.az_buffer import AZBuffer, AZTransition
 from jass.config.base import Config
 from jass.constant import Phase

@@ -5,7 +5,8 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 
-from jass.agents.pimc import PIMC, AlphaZeroPIMC
+from jass.agents.az_pimc import AlphaZeroPIMC
+from jass.agents.pimc import PIMC
 from jass.config.base import Config
 from jass.constant import Phase
 from jass.environment.env import JassEnv
