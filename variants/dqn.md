@@ -29,8 +29,6 @@ card head  : obs (1681,) → hidden layers → Q-values (36,)
              One Q-value per card; invalid cards masked to −∞ externally.
 ```
 
-Each head is built from `HeadConfig` via `build_head()`, which stacks `_HeadLayer` blocks (Linear → optional LayerNorm → ReLU → optional residual skip) followed by a plain `Linear` output. Architecture is fully controlled by `configs/dqn_per.yaml` under `network:`.
-
 ---
 
 ## Buffer
@@ -71,9 +69,9 @@ $$\varepsilon_t = \varepsilon_\text{start} + \frac{\min(t,\, T_\text{decay})}{T_
 
 With probability $\varepsilon$ a random valid action is sampled; with probability $1 - \varepsilon$ the greedy action $\arg\max_a Q(s, a)$ is taken.
 
-Card play generates ~18 actions per episode; trump generates ~1. The two phases need very different exploration horizons, controlled separately by `eps_decay_steps_trump` and `eps_decay_steps_card`. Both map to a canonical key (`"trump"` / `"card"`) via `_PHASE_KEY` so that `TRUMP_0A` and `TRUMP_0B` share the same counter.
+Card play generates ~18 actions per episode; trump generates ~1. The two phases need very different exploration horizons, controlled separately by `eps_decay_steps_trump` and `eps_decay_steps_card`. 
 
-Frozen opponents (seats 1 and 3) use `select_actions_frozen_batch()`, which calls the opponent pool snapshot in pure greedy mode (no $\varepsilon$, no step counter increment).
+Frozen opponents (seats 1 and 3) use `select_actions_frozen_batch()`, which calls the opponent pool snapshot in pure greedy mode.
 
 ---
 

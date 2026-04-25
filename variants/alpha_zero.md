@@ -4,7 +4,8 @@
 
 | File | Role |
 |---|---|
-| `jass/agents/pimc.py` | `_MCTSNode`, `_run_mcts_az`, `AlphaZeroPIMC` — MCTS guided by a network |
+| `jass/agents/az_pimc.py` | `AlphaZeroPIMC`, `_run_mcts_az_batched` — MCTS guided by a network, batched over K worlds |
+| `jass/agents/pimc.py` | `_MCTSNode`, `_apply_card`, `sample_world` — MCTS primitives shared with plain PIMC |
 | `jass/networks/alpha_zero.py` | `AlphaZeroNetwork` — shared trunk + policy head + value head |
 | `jass/buffers/az_buffer.py` | `AZBuffer`, `AZTransition` — replay buffer for self-play data |
 | `jass/training/train_az.py` | Self-play collection loop + training loop |
@@ -65,7 +66,7 @@ This is consistent with the relative encoding of the observation: each player al
 
 ## MCTS with PUCT
 
-**`jass/agents/pimc.py` — `_run_mcts_az(engine, n_sims, c, net, device)`**
+**`jass/agents/az_pimc.py` — `_run_mcts_az_batched(engines, n_sims, c, net, device)`**
 
 Two changes from plain MCTS:
 
@@ -151,14 +152,15 @@ Note that steps 2 and 3 share the same network call — the value comes free wit
 
 ## PIMC aggregation
 
-**`jass/agents/pimc.py` — `AlphaZeroPIMC.get_policy()`**
+**`jass/agents/az_pimc.py` — `AlphaZeroPIMC.get_policy()`**
 
 For card play:
 
 ```
-for k = 1 … K:
-    world_k = sample_world(engine, player)   # determinise hidden cards
-    root_k  = _run_mcts_az(world_k, n_sims, c, net, device)
+worlds = [sample_world(engine, player) for _ in range(K)]
+roots  = _run_mcts_az_batched(worlds, n_sims, c, net, device)
+
+for root_k in roots:
     for each child c of root_k:
         visit_counts[action(c)] += N(root_k, c)
 
@@ -168,7 +170,7 @@ action = argmax(π)                     # or sample(π) during training
 
 The visit counts (not Q-values) are aggregated because they are a more robust measure of how much the search favoured each action. An action with high Q but low visits is uncertain; high visits implies the search repeatedly returned to that subtree.
 
-**Note: no `ProcessPoolExecutor`.**  The existing plain PIMC uses multiprocessing to run $K$ worlds in parallel. `AlphaZeroPIMC` runs them sequentially because PyTorch models cannot be pickled across process boundaries without extra infrastructure. This is acceptable because each world evaluation is much cheaper — one network call per expanded node vs. a full random game rollout per simulation.
+**No `ProcessPoolExecutor`.** Plain PIMC uses multiprocessing to run $K$ worlds in parallel. `AlphaZeroPIMC` runs them in lockstep instead: all K worlds do their selection phase together, then all K pending node expansions are stacked into a single batched network call. PyTorch models cannot be pickled across process boundaries, so per-process parallelism is not available. The batched approach amortises the per-call overhead of the forward pass across K evaluations per simulation step.
 
 For trump, the network's policy head is used directly (no MCTS). With only 5 actions and no sequential structure to exploit before any cards are played, MCTS adds little over the raw prior.
 
@@ -294,26 +296,13 @@ This positive feedback loop is what AlphaZero relies on, and it is why training 
 
 | Parameter | Default | Notes |
 |---|---|---|
-| $K$ | 8 | Worlds per card decision. Lower than plain PIMC because network value > random rollout. |
-| `n_sims` | 100 | MCTS simulations per world. |
+| $K$ | 20 | Worlds per card decision. |
+| `n_sims` | 50 | MCTS simulations per world. |
 | $c$ | 1.0 | PUCT constant. Smaller than UCB1's $\sqrt{2}$ because the prior already guides exploration. |
 | `dirichlet_alpha` | 0.3 | Dirichlet concentration for root noise. 0 = disabled (evaluation). Rule of thumb: $10 / \bar{n}$. |
 | `dirichlet_eps` | 0.25 | Fraction of the root prior replaced by Dirichlet noise during training. |
-| `temperature_moves` | 20 | Number of decisions per game where actions are sampled (τ=1). After this, greedy (τ→0). |
+| `temperature_moves` | 10 | Decisions per game where actions are sampled (τ=1). After this, greedy (τ→0). |
 | `games_per_iter` | 50 | Self-play games between each training phase. |
 | `train_steps_per_iter` | 200 | Gradient steps per training phase. |
 | `min_buffer_size` | 5 000 | Buffer must reach this size before training begins. |
 | `buffer_capacity` | 500 000 | Oldest transitions are evicted when full. |
-
----
-
-## Differences from plain PIMC
-
-| Aspect | Plain PIMC | AlphaZero PIMC |
-|---|---|---|
-| Leaf evaluation | Random rollout to terminal | `net.value(obs)` — one forward pass |
-| Selection score | UCB1 — uniform exploration | PUCT — prior-guided exploration |
-| Parallelism | `ProcessPoolExecutor` ($K$ worlds in parallel) | Sequential ($K$ worlds one by one) |
-| Trump | Full MCTS | Network policy head only |
-| Training | None (search only) | Self-play + cross-entropy + MSE |
-| Strength vs. budget | Needs large $n_\text{sims}$ to converge | Converges with small $n_\text{sims}$ once network is trained |

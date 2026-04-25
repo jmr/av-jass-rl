@@ -46,7 +46,7 @@ Hidden layers use `_HeadLayer(noisy=True)`, followed by two NoisyLinear output s
 
 $$V(s) \in \mathbb{R}^{N}, \quad A(s, a) \in \mathbb{R}^{|A| \times N}$$
 
-Combined per-atom (dueling):
+This allows us to have a base value for each state and then only compute the advantage for a specific action. This way we do not need to relearn the base value of the state for each action. Combined per-atom (dueling):
 
 $$Q(s, a)_j = V(s)_j + A(s, a)_j - \frac{1}{|A|} \sum_{a'} A(s, a')_j$$
 
@@ -170,7 +170,7 @@ $$\log p(z_j \mid s_i, a_i) \quad \text{from live\_net forward pass, indexed at 
 
 **Double DQN action selection (live net):**
 
-$$a^* = \arg\max_a \sum_j z_j \cdot p_\text{live}(z_j \mid s', a)$$
+$$a^* = \arg\max_a \sum_j \underbrace{z_j \cdot p_\text{live}(z_j \mid s', a)}_{\text{Compute expected value for each action}}$$
 
 **Distribution evaluation (target net):**
 

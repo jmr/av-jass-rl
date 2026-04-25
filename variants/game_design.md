@@ -18,10 +18,6 @@ Phase.TRUMP_0A  →  (optional) Phase.TRUMP_0B  →  Phase.CARD × 36 steps
 | `TRUMP_0B` | Chooser's partner | 4 suits only | Only if chooser played SCHIEBEN |
 | `CARD` | Rotating winner | 36 cards (masked) | 36 times (9 tricks × 4 players) |
 
-**Trump chooser assignment:**
-- *Training* (`real_game=False`): random seat, so all four seats get equal exposure as the chooser.
-- *Real game* (`real_game=True`): the holder of the 7 diamond leads trump selection, as per official Jass rules.
-
 **Schieben rule:** the original chooser may pass (`SCHIEBEN`) to their partner, who must then pick a suit (no second pass). Critically, the *original* chooser still leads the first trick even after Schieben — this is what makes Schieben a strategic risk rather than a free pass.
 
 ---
@@ -147,19 +143,6 @@ $$r_{\text{trick}} = \begin{cases} +\dfrac{\text{trick\_pts}}{157} & \text{Team 
 $$r_{\text{terminal}} = \begin{cases} +0.5 & \text{team\_scores}[0] > \text{team\_scores}[1] \\ -0.5 & \text{otherwise} \end{cases}$$
 
 **Trump steps:** reward is always $0.0$ immediately. The value of a trump choice depends entirely on how the tricks play out, so the reward is **retroactively patched** onto the stored trump transition once the episode terminates. See `DQNAgent.assign_trump_reward()` and `done=True` buffering in the training loops.
-
-### Support bounds for C51 / Rainbow
-
-The total reward an episode can accumulate determines the support $[v_{\min}, v_{\max}]$ for the C51 atom grid. Summing the worst-case trick rewards:
-
-$$\sum_{t=1}^{9} r_t \in [-1, +1] \quad \text{(all trick points normalised to 157)}$$
-
-Adding the terminal bonus:
-
-$$v_{\min} = -1 - 0.5 = -1.5, \qquad v_{\max} = +1 + 0.5 = +1.5$$
-
-These bounds are **analytically determined by the game rules**, not tunable hyperparameters, and are therefore excluded from the Optuna search space.
-
 ---
 
 ## Team Structure
