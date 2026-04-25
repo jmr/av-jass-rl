@@ -116,21 +116,26 @@ class JassEngine:
             if len(lead_cards) == 1 and lead_cards[0].height == Height.JACK:
                 return hand
             return lead_cards
-
-        # --- CASE 2: NON-TRUMP IS LED ---
-        if lead_cards:
-            return lead_cards  # must follow suit
-
-        # No lead-color cards: can play anything, subject to under-trump restriction.
-        if not trump_cards:
-            return hand  # only other_cards, all valid
-
+        
+        # Compute under trump
         highest_trump_val = -1
         for _, c in self.current_trick:
             if c.color == trump:
                 v = self._get_card_strength(c)
                 if v > highest_trump_val:
                     highest_trump_val = v
+
+        over_trumps = [c for c in trump_cards if self._get_card_strength(c) > highest_trump_val]
+
+        
+        # --- CASE 2: NON-TRUMP IS LED ---
+        # Schieber rule: player may always trump even when holding the lead suit.
+        if lead_cards:
+            return lead_cards + over_trumps  # must follow suit OR may trump
+
+        # No lead-color cards: can play anything, subject to under-trump restriction.
+        if not trump_cards:
+            return hand  # only other_cards, all valid
 
         if highest_trump_val == -1:
             return hand  # no trump in trick yet, anything goes
@@ -142,10 +147,7 @@ class JassEngine:
         ):
             return trump_cards  # forced under-trump
 
-        valid_trumps = [
-            c for c in trump_cards if self._get_card_strength(c) >= highest_trump_val
-        ]
-        return other_cards + valid_trumps
+        return other_cards + over_trumps
 
     def get_valid_move_mask(self, player_idx: int) -> torch.Tensor:
         valid_moves = self.get_valid_moves(player_idx=player_idx)
@@ -194,9 +196,9 @@ class JassEngine:
             else:
                 # The card is not trump and either doesn't match the lead color
                 # or matches but can't beat a trump best card.
-                if card.color != lead_color:
-                    # Player didn't follow the lead color nor play trump —
-                    # they are void in the lead suit, record it.
+                if card.color != lead_color and card.color != self.trump:
+                    # Player discarded (neither followed suit nor trumped) —
+                    # they are void in the lead suit.
                     self.void_suits[p_idx, lead_color.value] = 1
                 is_better = False
             if is_better:
@@ -211,7 +213,7 @@ class JassEngine:
             # if it is the last trick, add the 5 last points
             points += 5
 
-            if sum(self.winner_idxs) == 8 or sum(self.winner_idxs) == 0:
+            if sum(self.winner_idxs) == 9 or sum(self.winner_idxs) == 0:
                 # if all the tricks have been won by the same team
                 # 100 bonus points 'match'
                 points += 100
