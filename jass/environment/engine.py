@@ -209,7 +209,7 @@ class JassEngine:
             (SCORING_TRUMP if c.color == self.trump else SCORING_NORMAL)[c.height]
             for _, c in self.current_trick
         )
-        if len(self.history) == 8:
+        if len(self.winner_idxs) == 9:
             # if it is the last trick, add the 5 last points
             points += 5
 
