@@ -298,7 +298,9 @@ class RainbowDQNAgent:
             # — no cross-sample interference even though all 51 atoms of all B
             # samples are processed in a single scatter call.
             m = torch.zeros(B, n_atoms, device=self.device)
-            offset = (torch.arange(B, device=self.device) * n_atoms).unsqueeze(1)  # (B, 1)
+            offset = (torch.arange(B, device=self.device) * n_atoms).unsqueeze(
+                1
+            )  # (B, 1)
 
             # Each source atom j carries probability mass p_next[b, j].
             # That mass is split linearly between its two neighbours:

@@ -22,11 +22,11 @@ from jass.constant import Phase
 
 @dataclass
 class AZTransition:
-    obs: torch.Tensor    # information state at decision time
-    pi: torch.Tensor     # normalised MCTS visit-count vector (n_actions,)
-    z: float             # game outcome from this player's team perspective
-    mask: torch.Tensor   # valid action mask (n_actions,)
-    phase: Phase         # CARD or TRUMP_0A / TRUMP_0B
+    obs: torch.Tensor  # information state at decision time
+    pi: torch.Tensor  # normalised MCTS visit-count vector (n_actions,)
+    z: float  # game outcome from this player's team perspective
+    mask: torch.Tensor  # valid action mask (n_actions,)
+    phase: Phase  # CARD or TRUMP_0A / TRUMP_0B
 
 
 class AZBuffer:

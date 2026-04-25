@@ -23,9 +23,7 @@ from jass.networks.rainbow_q_network import RainbowQNetwork
 
 def _phase_from_mask(action_mask: torch.Tensor) -> Phase:
     """Infer the current phase from the action mask dimension."""
-    return {5: Phase.TRUMP_0A, 4: Phase.TRUMP_0B, 36: Phase.CARD}[
-        action_mask.shape[0]
-    ]
+    return {5: Phase.TRUMP_0A, 4: Phase.TRUMP_0B, 36: Phase.CARD}[action_mask.shape[0]]
 
 
 def _load_config(ckpt: dict, config_path: str | Path | None) -> Config:
@@ -37,9 +35,7 @@ def _load_config(ckpt: dict, config_path: str | Path | None) -> Config:
         return Config.from_yaml(config_path)
     raw_cfg = ckpt.get("config")
     if raw_cfg is None:
-        raise ValueError(
-            "Checkpoint has no embedded config. Pass --config explicitly."
-        )
+        raise ValueError("Checkpoint has no embedded config. Pass --config explicitly.")
     return Config.model_validate(raw_cfg)
 
 

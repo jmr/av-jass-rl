@@ -90,8 +90,8 @@ class AlphaZeroAgentConfig(BaseModel):
     type: Literal["az"] = "az"
 
     # MCTS search budget per card decision
-    K: int = 8           # worlds sampled per decision (sequential, no multiprocessing)
-    n_sims: int = 100    # MCTS simulations per world
+    K: int = 8  # worlds sampled per decision (sequential, no multiprocessing)
+    n_sims: int = 100  # MCTS simulations per world
     c_puct: float = 1.0  # PUCT exploration constant
 
     # Dirichlet exploration noise added to root priors during self-play.
@@ -100,7 +100,7 @@ class AlphaZeroAgentConfig(BaseModel):
     # Rule of thumb: alpha ≈ 10 / avg_legal_moves. Jass card play has ~8 legal
     # moves on average, so 0.3 is a reasonable starting point.
     dirichlet_alpha: float = 0.3
-    dirichlet_eps: float = 0.25    # fraction of noise mixed into root priors
+    dirichlet_eps: float = 0.25  # fraction of noise mixed into root priors
 
     # Temperature scheduling: use sampling (τ=1) for the first N moves of each
     # game to ensure diverse training data, then switch to argmax (τ→0).
@@ -109,7 +109,7 @@ class AlphaZeroAgentConfig(BaseModel):
     temperature_moves: int = 20
 
     # Self-play collection
-    games_per_iter: int = 50       # games to play before each training phase
+    games_per_iter: int = 50  # games to play before each training phase
 
     # Optimiser
     lr: float = 1e-3
@@ -118,8 +118,8 @@ class AlphaZeroAgentConfig(BaseModel):
 
     # Training schedule
     batch_size: int = 512
-    train_steps_per_iter: int = 200   # gradient steps after each collection phase
-    min_buffer_size: int = 5_000      # don't train until buffer reaches this size
+    train_steps_per_iter: int = 200  # gradient steps after each collection phase
+    min_buffer_size: int = 5_000  # don't train until buffer reaches this size
     buffer_capacity: int = 500_000
 
 

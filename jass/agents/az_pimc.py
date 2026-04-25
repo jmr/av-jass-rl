@@ -104,12 +104,15 @@ def _run_mcts_az_batched(
     # Create one root per world and batch-evaluate all root priors in one shot.
     roots = [_MCTSNode(eng.get_valid_moves(eng.current_player)) for eng in engines]
 
-    obs_batch = torch.stack([
-        eng.get_state_for_choice(eng.current_player) for eng in engines
-    ]).to(device)
-    mask_batch = torch.stack([
-        _moves_to_mask(eng.get_valid_moves(eng.current_player), eng) for eng in engines
-    ]).to(device)
+    obs_batch = torch.stack(
+        [eng.get_state_for_choice(eng.current_player) for eng in engines]
+    ).to(device)
+    mask_batch = torch.stack(
+        [
+            _moves_to_mask(eng.get_valid_moves(eng.current_player), eng)
+            for eng in engines
+        ]
+    ).to(device)
 
     with torch.no_grad():
         root_priors_batch = net.policy_probs(obs_batch, Phase.CARD, mask_batch)
@@ -124,8 +127,8 @@ def _run_mcts_az_batched(
             for i, card in enumerate(valid_moves):
                 p = float(root_priors[eng.card_to_idx(card)])
                 root.child_priors[card] = (
-                    (1.0 - dirichlet_eps) * p + dirichlet_eps * noise[i].item()
-                )
+                    1.0 - dirichlet_eps
+                ) * p + dirichlet_eps * noise[i].item()
         else:
             for card in valid_moves:
                 root.child_priors[card] = float(root_priors[eng.card_to_idx(card)])
@@ -134,7 +137,7 @@ def _run_mcts_az_batched(
     for _ in range(n_sims):
         # pending_eval: worlds that expanded a non-terminal child → need network
         # terminal_paths: worlds that hit a terminal → backprop now with scores
-        pending_eval: list[tuple] = []    # (path, child, sim, new_valid)
+        pending_eval: list[tuple] = []  # (path, child, sim, new_valid)
         terminal_paths: list[tuple] = []  # (path, value)
 
         for k in range(K):
@@ -157,7 +160,8 @@ def _run_mcts_az_batched(
                 _apply_card(sim, card)
                 new_valid = (
                     sim.get_valid_moves(sim.current_player)
-                    if not _is_terminal(sim) else []
+                    if not _is_terminal(sim)
+                    else []
                 )
                 child = _MCTSNode(new_valid, prior=child_prior)
                 node.children[card] = child
@@ -181,14 +185,18 @@ def _run_mcts_az_batched(
 
         # ── Batch-evaluate all pending expansions ─────────────────────────
         if pending_eval:
-            obs_b = torch.stack([
-                sim.get_state_for_choice(sim.current_player)
-                for _, _, sim, _ in pending_eval
-            ]).to(device)
-            mask_b = torch.stack([
-                _moves_to_mask(new_valid, sim)
-                for _, _, sim, new_valid in pending_eval
-            ]).to(device)
+            obs_b = torch.stack(
+                [
+                    sim.get_state_for_choice(sim.current_player)
+                    for _, _, sim, _ in pending_eval
+                ]
+            ).to(device)
+            mask_b = torch.stack(
+                [
+                    _moves_to_mask(new_valid, sim)
+                    for _, _, sim, new_valid in pending_eval
+                ]
+            ).to(device)
 
             with torch.no_grad():
                 logits_b, value_b = net(obs_b, Phase.CARD)
@@ -205,6 +213,7 @@ def _run_mcts_az_batched(
                     n.value += value
 
     return roots
+
 
 # ---------------------------------------------------------------------------
 # AlphaZero PIMC agent
@@ -290,7 +299,11 @@ class AlphaZeroPIMC:
         # simulation step batches K network evaluations into one forward pass.
         worlds = [sample_world(engine, player) for _ in range(self.K)]
         roots = _run_mcts_az_batched(
-            worlds, self.n_sims, self.c, self.net, self.device,
+            worlds,
+            self.n_sims,
+            self.c,
+            self.net,
+            self.device,
             dirichlet_alpha=alpha,
             dirichlet_eps=self.dirichlet_eps,
         )
@@ -321,11 +334,15 @@ class AlphaZeroPIMC:
     ) -> tuple[torch.Tensor, int]:
         """Network policy head directly — no MCTS for trump."""
         with torch.no_grad():
-            pi = self.net.policy_probs(
-                obs.unsqueeze(0).to(self.device),
-                phase,
-                mask.unsqueeze(0).to(self.device),
-            ).squeeze(0).cpu()
+            pi = (
+                self.net.policy_probs(
+                    obs.unsqueeze(0).to(self.device),
+                    phase,
+                    mask.unsqueeze(0).to(self.device),
+                )
+                .squeeze(0)
+                .cpu()
+            )
         sign = 1 if self.env.current_player % 2 == 0 else -1
         action = int((sign * pi).argmax().item())
         return pi, action

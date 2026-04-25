@@ -38,7 +38,6 @@ import pytest
 from jass.agents.az_pimc import (
     AlphaZeroPIMC,
     _run_mcts_az_batched as _run_mcts_az,
-
 )
 from jass.agents.pimc import _MCTSNode
 from jass.config.network import HeadConfig, LayerConfig, QNetworkConfig
@@ -149,9 +148,7 @@ class TestAlphaZeroNetwork:
         orig_params = list(net.parameters())
         snap_params = list(snap.parameters())
         # At least one param differs
-        any_diff = any(
-            not torch.equal(o, s) for o, s in zip(orig_params, snap_params)
-        )
+        any_diff = any(not torch.equal(o, s) for o, s in zip(orig_params, snap_params))
         assert any_diff, "snapshot() should be a deep copy, not a view"
 
 
@@ -245,14 +242,22 @@ class TestRunMCTSAZ:
 
         torch.manual_seed(0)
         root_no_noise = _run_mcts_az(
-            [engine], n_sims=1, c=1.0, net=net, device=DEVICE,
+            [engine],
+            n_sims=1,
+            c=1.0,
+            net=net,
+            device=DEVICE,
             dirichlet_alpha=0.0,
         )[0]
         priors_no_noise = dict(root_no_noise.child_priors)
 
         torch.manual_seed(0)
         root_with_noise = _run_mcts_az(
-            [engine], n_sims=1, c=1.0, net=net, device=DEVICE,
+            [engine],
+            n_sims=1,
+            c=1.0,
+            net=net,
+            device=DEVICE,
             dirichlet_alpha=0.3,
         )[0]
         priors_with_noise = dict(root_with_noise.child_priors)
@@ -262,9 +267,7 @@ class TestRunMCTSAZ:
             abs(priors_no_noise.get(c, 0.0) - priors_with_noise.get(c, 0.0)) > 1e-6
             for c in priors_no_noise
         )
-        assert any_differ, (
-            "Dirichlet noise should change at least one root prior"
-        )
+        assert any_differ, "Dirichlet noise should change at least one root prior"
 
     def test_no_noise_priors_match_network(self):
         """Without Dirichlet noise, root priors should match the network's policy output."""
@@ -273,7 +276,11 @@ class TestRunMCTSAZ:
         valid_moves = engine.get_valid_moves(engine.current_player)
 
         root = _run_mcts_az(
-            [engine], n_sims=1, c=1.0, net=net, device=DEVICE,
+            [engine],
+            n_sims=1,
+            c=1.0,
+            net=net,
+            device=DEVICE,
             dirichlet_alpha=0.0,
         )[0]
 
@@ -325,9 +332,7 @@ class TestAlphaZeroPIMCCard:
         pi, _ = self.agent.get_policy(self.obs, mask, Phase.CARD)
         assert pi.shape == (36,)
         assert (pi >= 0).all(), "π must be non-negative"
-        assert pi.sum().item() == pytest.approx(1.0, abs=1e-5), (
-            "π must sum to 1"
-        )
+        assert pi.sum().item() == pytest.approx(1.0, abs=1e-5), "π must sum to 1"
 
     def test_pi_zero_on_illegal_actions(self):
         mask = self.info["action_mask"]

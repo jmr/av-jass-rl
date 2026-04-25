@@ -466,4 +466,3 @@ class PIMC:
                 trump_chooser=self.env.current_player,
                 schieben=(phase == Phase.TRUMP_0B),
             )
-

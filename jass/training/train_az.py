@@ -155,9 +155,7 @@ def _az_loss(
 
         obs_b = torch.stack([t.obs for t in sub_batch]).to(device)
         pi_b = torch.stack([t.pi for t in sub_batch]).to(device)
-        z_b = torch.tensor(
-            [t.z for t in sub_batch], dtype=torch.float32, device=device
-        )
+        z_b = torch.tensor([t.z for t in sub_batch], dtype=torch.float32, device=device)
 
         policy_logits, value = net(obs_b, phase)
 
@@ -168,7 +166,7 @@ def _az_loss(
 
         value_loss = F.mse_loss(value, z_b)
 
-        total_loss += + policy_loss + value_loss
+        total_loss += +policy_loss + value_loss
 
     return total_loss
 
@@ -179,9 +177,7 @@ def _az_loss(
 
 
 def train(cfg: Config) -> AlphaZeroNetwork:
-    assert cfg.network is not None, (
-        "AlphaZero requires a network section in config"
-    )
+    assert cfg.network is not None, "AlphaZero requires a network section in config"
 
     agent_cfg = cfg.agent
     train_cfg = cfg.training

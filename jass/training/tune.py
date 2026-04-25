@@ -48,7 +48,12 @@ from jass.config.optuna import (
     RainbowOptunaConfig,
     SearchParam,
 )
-from jass.evaluation.evaluation_agents import AlphaZeroPlayer, DQNPlayer, PPOPlayer, RainbowPlayer
+from jass.evaluation.evaluation_agents import (
+    AlphaZeroPlayer,
+    DQNPlayer,
+    PPOPlayer,
+    RainbowPlayer,
+)
 from jass.evaluation.rule_based_agent import RuleBasedAgent
 from jass.evaluation.tournament import run_tournament
 from jass.training.train_az import train as train_az
@@ -83,7 +88,9 @@ def _build_layers(
         if space.residual is not None
         else None
     )
-    print(f"{n} layers, {units} units/layer, layer_norm={layer_norm}, residual={residual}")
+    print(
+        f"{n} layers, {units} units/layer, layer_norm={layer_norm}, residual={residual}"
+    )
     kwargs = {"units": units, "layer_norm": layer_norm}
     if residual is not None:
         kwargs["residual"] = residual
@@ -98,7 +105,9 @@ def _build_per_buffer_config(
     if space.alpha is not None:
         buf_updates["alpha"] = _suggest(trial, f"{prefix}.alpha", space.alpha)
     if space.beta_start is not None:
-        buf_updates["beta_start"] = _suggest(trial, f"{prefix}.beta_start", space.beta_start)
+        buf_updates["beta_start"] = _suggest(
+            trial, f"{prefix}.beta_start", space.beta_start
+        )
     if not buf_updates:
         return base_buf_cfg
     return base_buf_cfg.model_copy(update=buf_updates)

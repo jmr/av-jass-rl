@@ -116,7 +116,7 @@ class JassEngine:
             if len(lead_cards) == 1 and lead_cards[0].height == Height.JACK:
                 return hand
             return lead_cards
-        
+
         # Compute under trump
         highest_trump_val = -1
         for _, c in self.current_trick:
@@ -125,9 +125,10 @@ class JassEngine:
                 if v > highest_trump_val:
                     highest_trump_val = v
 
-        over_trumps = [c for c in trump_cards if self._get_card_strength(c) > highest_trump_val]
+        over_trumps = [
+            c for c in trump_cards if self._get_card_strength(c) > highest_trump_val
+        ]
 
-        
         # --- CASE 2: NON-TRUMP IS LED ---
         # Schieber rule: player may always trump even when holding the lead suit.
         if lead_cards:
