@@ -2,13 +2,13 @@
 # Run: python -m jass.training.train configs/az.yaml
 
 training:
-  device: cpu           # cpu | cuda | mps
+  device: cuda:0           # cpu | cuda | mps
   seed: 42
   episodes: 5000        # iterations (each = games_per_iter self-play games)
   opponent_pool: 0      # unused by AlphaZero (pure self-play)
   opponent_update: 0    # unused
   log_interval: 10
-  save_interval: 100
+  save_interval: 1000
   checkpoint_dir: checkpoints/az
   learn_per_episode: 1  # unused by AlphaZero (train_steps_per_iter controls this)
   num_envs: 1           # AlphaZero is single-env sequential
@@ -20,8 +20,8 @@ agent:
   type: az
 
   # MCTS search budget
-  K: 20                  # worlds sampled per card decision
-  n_sims: 50           # MCTS simulations per world (25 >> random rollout quality; network value is accurate)
+  K: 20                 # worlds sampled per card decision
+  n_sims: 50            # MCTS simulations per world (25 >> random rollout quality; network value is accurate)
   c_puct: 1.0           # PUCT exploration constant
 
   # Dirichlet noise at root (training only — disabled during evaluation)

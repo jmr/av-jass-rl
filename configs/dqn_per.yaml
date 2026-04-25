@@ -2,16 +2,16 @@
 # Run: python -m jass.training.train configs/dqn_per.yaml
 
 training:
-  device: cpu   # cpu | cuda | mps
+  device: cuda:0   # cpu | cuda | mps
   seed: 42
-  episodes: 30000000
+  episodes: 10000000
   opponent_pool: 30
   opponent_update: 500
   log_interval: 500
-  save_interval: 500000
+  save_interval: 2000000
   checkpoint_dir: checkpoints/dqn_per
   learn_per_episode: 4
-  num_envs: 32
+  num_envs: 256
   checkpoint: null   # set to a .pt path to resume
   mlflow_experiment: jass-dqn-per
   mlflow_run_name: null  # auto-generated from timestamp if null

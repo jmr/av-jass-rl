@@ -7,10 +7,11 @@ study:
   name: jass-az-optuna
   n_trials: 100
   direction: maximize
+  save_interval: 99
   eval_episodes: 300
-  eval_games: 300
+  eval_games: 100
   storage: sqlite:///optuna_az.db
-  n_jobs: 1               # AlphaZero uses GPU/network — single-job recommended
+  n_jobs: 1               
 
 agent:
   lr:

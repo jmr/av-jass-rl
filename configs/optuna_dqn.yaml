@@ -8,7 +8,8 @@ study:
   n_trials: 100
   direction: maximize
   eval_episodes: 100000
-  eval_games: 300
+  save_interval: 99000
+  eval_games: 100
   storage: sqlite:///optuna_dqn.db   # remove to run in-memory (no persistence)
   n_jobs: 4
 

@@ -72,15 +72,17 @@ class JassEnv(gym.Env):
     # Core gym interface
     # ---------------------------------------------------------------------------
 
-    def reset(self, real_game: bool = False):
+    def reset(self, real_game: bool = False, starting_player: int | None = None):
         """
         Start a new episode.
 
         Args:
-            real_game : If False (training default), the trump chooser is assigned
-                        randomly so every seat gets equal exposure as chooser.
-                        If True, the holder of the 7 of diamonds leads trump
-                        selection as per official Jass rules.
+            real_game       : If False (training default), the trump chooser is assigned
+                              randomly so every seat gets equal exposure as chooser.
+                              If True, the holder of the 7 of diamonds leads trump
+                              selection as per official Jass rules.
+            starting_player : If given, override the trump chooser with this seat index.
+                              Takes precedence over real_game.
 
         Returns:
             obs  : 36-dim trump_0a observation for the initial chooser.
@@ -91,7 +93,10 @@ class JassEnv(gym.Env):
         self.engine.distribute_cards()
 
         self.phase = Phase.TRUMP_0A
-        self.trump_chooser = self._find_trump_chooser(real_game)
+        if starting_player is not None:
+            self.trump_chooser = starting_player
+        else:
+            self.trump_chooser = self._find_trump_chooser(real_game)
         # first_player stays the original chooser even when Schieben occurs —
         # the person who passed still leads the first trick.
         self.first_player = self.trump_chooser

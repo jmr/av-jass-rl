@@ -2,13 +2,13 @@
 # Run: python -m jass.training.train configs/ppo.yaml
 
 training:
-  device: cpu           # cpu | cuda | mps
+  device: cuda:1           # cpu | cuda | mps
   seed: 42
-  episodes: 5000000
+  episodes: 10000000
   opponent_pool: 20
   opponent_update: 500
   log_interval: 500
-  save_interval: 100000
+  save_interval: 2000000
   checkpoint_dir: checkpoints/ppo
   num_envs: 8
   checkpoint: null      # set to a .pt path to resume

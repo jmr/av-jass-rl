@@ -2,13 +2,13 @@
 # Run: python -m jass.training.train configs/rainbow_dqn.yaml
 
 training:
-  device: cpu           # cpu | cuda | mps
+  device: cuda:1           # cpu | cuda | mps
   seed: 42
   episodes: 10000000
   opponent_pool: 20
   opponent_update: 500
   log_interval: 500
-  save_interval: 200000
+  save_interval: 2000000
   checkpoint_dir: checkpoints/rainbow_dqn
   learn_per_episode: 4
   num_envs: 8
